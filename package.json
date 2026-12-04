@@ -1,0 +1,26 @@
+{
+  "name": "discord-voice-friend",
+  "private": true,
+  "version": "1.0.0",
+  "description": "A voice-call friend for Discord. Hears everyone, remembers everything, talks like one of the group.",
+  "type": "module",
+  "main": "src/index.js",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning src/index.js",
+    "sim": "node --disable-warning=ExperimentalWarning test/sim.js",
+    "test": "node --disable-warning=ExperimentalWarning test/run.js",
+    "consolidate": "node --disable-warning=ExperimentalWarning src/jobs/consolidate.js --pending",
+    "rebuild": "node --disable-warning=ExperimentalWarning src/jobs/rebuild.js"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "1.12.0",
+    "@discordjs/opus": "0.10.0",
+    "@discordjs/voice": "0.19.2",
+    "@snazzah/davey": "0.1.12",
+    "discord.js": "14.27.0",
+    "puppeteer-core": "^25.18.1"
+  }
+}

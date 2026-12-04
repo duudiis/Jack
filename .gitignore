@@ -1,0 +1,32 @@
+# Secrets and this PC's own settings
+.env
+.env.*
+!.env.example
+config.json
+
+# Everything Jack learns and keeps: memory, logs, people's files, the browser profile, recordings
+data/
+
+# Voice samples and check pictures made on this PC
+samples/
+voices/
+
+# Downloaded models and third-party code (see the README for how they get here)
+models/
+vendor/
+node_modules/
+
+# Python environments and caches
+.venv/
+.venv-*/
+__pycache__/
+*.pyc
+
+# Editors, tools and the OS
+.claude/
+.vscode/
+.idea/
+*.log
+Thumbs.db
+desktop.ini
+.DS_Store
