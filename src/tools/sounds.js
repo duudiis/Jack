@@ -18,15 +18,39 @@ const flat = (v) => String(v ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toL
 // sounds made to hurt: left out unless that is what was asked for
 const HARSH = /ear\s*rape|earrape|bass\s*boost|loud(est)?\b|estourad|100\s*db/i;
 
-/** Sounds on MyInstants matching a name: [{name, url}]. */
+const SITE = 'https://www.myinstants.com';
+const unescape = (t) => String(t).replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16))).replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d))).replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+
+/**
+ * Sounds on MyInstants matching a name: [{name, url}]. Read from the site's own search page: its
+ * API started asking for an account (it answers 401), so that is only tried when the page gives nothing.
+ */
 export async function searchInstants(query, fetcher = fetch) {
-  const r = await fetcher(`https://www.myinstants.com/api/v1/instants/?format=json&name=${encodeURIComponent(query)}`, { headers: { 'User-Agent': UA, Accept: 'application/json' }, signal: AbortSignal.timeout(10000) });
-  if (!r.ok) throw new Error(`the sound site answered ${r.status}`);
-  const data = await r.json();
   const harsh = HARSH.test(query);
-  return (data.results || [])
-    .filter((x) => x?.sound && x?.name && (harsh || !HARSH.test(x.name)))
-    .map((x) => ({ name: String(x.name).trim(), url: String(x.sound), from: 'MyInstants' }));
+  const keep = (list) => list.filter((x) => x.url && x.name && (harsh || !HARSH.test(x.name))).map((x) => ({ name: x.name.trim(), url: x.url, from: 'MyInstants' }));
+  const ask = (url, accept) => fetcher(url, { headers: { 'User-Agent': UA, Accept: accept }, signal: AbortSignal.timeout(10000) });
+  let problem = null;
+  try {
+    const r = await ask(`${SITE}/en/search/?name=${encodeURIComponent(query)}`, 'text/html');
+    if (!r.ok) throw new Error(`the sound site answered ${r.status}`);
+    const html = await r.text();
+    // each result is a play button holding the file, followed by a link holding the name
+    const found = [...html.matchAll(/onclick="play\('([^']+\.(?:mp3|ogg|wav|m4a))'[^"]*"[\s\S]{0,600}?class="instant-link[^"]*"[^>]*>([^<]+)</gi)].map((m) => ({ url: new URL(unescape(m[1]), SITE).href, name: unescape(m[2]) }));
+    // with nothing to show, the page lists popular sounds instead: results that share no word with the name are those
+    const words = String(query).normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 3);
+    const related = !words.length || found.some((x) => words.some((w) => flat(x.name).includes(w)));
+    if (found.length) return related ? keep(found) : [];
+  } catch (e) {
+    problem = e;
+  }
+  try {
+    const r = await ask(`${SITE}/api/v1/instants/?format=json&name=${encodeURIComponent(query)}`, 'application/json');
+    if (!r.ok) throw new Error(`the sound site answered ${r.status}`);
+    return keep(((await r.json()).results || []).map((x) => ({ url: String(x?.sound || ''), name: String(x?.name || '') })));
+  } catch (e) {
+    if (problem) throw problem; // neither way worked: say why the page failed
+    return []; // the page answered and simply had no such sound
+  }
 }
 
 /** An audio file as what the voice connection plays: 48 kHz stereo PCM, cut to a length, at a volume. */
