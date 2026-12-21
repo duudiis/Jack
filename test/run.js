@@ -477,6 +477,37 @@ await test('music: speaks the dashboard contract, acts for whoever asked, and sa
   cfg.nifty = { url: '' };
   delete process.env.NIFTY_ASSISTANT_TOKEN;
 });
+await test('trigger words: who says it, how wrong the transcript may be, and what happens', async () => {
+  const { Triggers, saidIn, wordsOf } = await import('../src/triggers.js');
+  const { triggerTools } = await import('../src/tools/triggers.js');
+  const w = wordsOf;
+  // the transcript is never exact: a share of the letters may differ, and words may be split differently
+  assert.ok(saidIn(w('Cara, de volta para o futuro é muito bom'), w('de volta pro futuro')));
+  assert.ok(saidIn(w('de vouta pro futuro'), w('De volta pro Futuro')));
+  assert.ok(!saidIn(w('de volta para o futuro'), w('de volta pro futuro'), { tolerance: 0 }));
+  assert.ok(!saidIn(w('eu volto no futuro'), w('de volta pro futuro')));
+  assert.ok(saidIn(w('conta uma joke aí'), w('joke')) && !saidIn(w('conta uma joke aí'), w('joke'), { whole: true }) && saidIn(w('Joke!'), w('joke'), { whole: true }));
+  assert.ok(!saidIn(w('ele é um joker'), w('joke'))); // a short word has to be that word
+
+  const store = { v: null, setting(k, f) { return this.v ?? f; }, setSetting(k, v) { this.v = structuredClone(v); } };
+  const tapp = { triggers: new Triggers(store), settings, registry: null, client: null };
+  const ran = [];
+  tapp.registry = new ToolRegistry({ narrate: false }).add(triggerTools(tapp), [{ name: 'music_play', schema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] }, run: async (i) => (ran.push(i), 'ok') }]);
+  const tx = { ...ctxOf(PEDRO, 'Pedro'), guildId: '999' };
+  const tw = async (input) => (await tapp.registry.run({ id: 't', name: 'trigger_words', input }, tx)).content;
+  assert.match(await tw({ phrase: 'joke', does: 'do', text: 'tell a random joke', whole_line: true }), /Set \(number 1\): "joke" said by Pedro -> you are asked to: tell a random joke/);
+  assert.match(await tw({ phrase: 'hora do rock', who: ['anyone'], does: 'tool', tool: 'music_play', input_json: '{"query":"Numb, for {speaker}"}', tolerance: 30 }), /said by anyone -> runs music_play .*tolerance 30%/);
+  assert.match(await tw({ phrase: 'x y z', does: 'tool', tool: 'music_play', input_json: '{}' }), /does not fit music_play: missing "query"/);
+  assert.match(await tw({ phrase: 'x y z', does: 'tool', tool: 'nope', input_json: '{}' }), /no tool called "nope"/);
+  // only the person it was set for, and not again within its wait
+  assert.equal(tapp.triggers.match('joke', RAFA, '999'), null);
+  assert.equal(tapp.triggers.match('Joke.', PEDRO, '999')?.id, 1);
+  assert.equal(tapp.triggers.match('joke', PEDRO, '999'), null);
+  assert.equal(tapp.triggers.match('é hora do roque galera', RAFA, '999')?.tool, 'music_play');
+  assert.match(await tw({ action: 'change', number: 2, who: ['me'], enabled: false }), /Changed \(number 2\).*said by Pedro.*SWITCHED OFF/);
+  assert.equal(new Triggers(store).list.length, 2); // they survive a restart
+  assert.match(await tw({ action: 'remove', number: 1 }), /Removed: "joke"/);
+});
 await test('kith: knows who is there, notices a screen share starting, and looks at it without asking', async () => {
   const { Kith } = await import('../src/kith.js');
   const { kithTools } = await import('../src/tools/kith.js');

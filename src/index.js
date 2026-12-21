@@ -27,6 +27,8 @@ import { WebBrowser } from './browser.js';
 import { Kith } from './kith.js';
 import { kithTools } from './tools/kith.js';
 import { soundTools } from './tools/sounds.js';
+import { Triggers } from './triggers.js';
+import { triggerTools } from './tools/triggers.js';
 import { fileTools } from './tools/files.js';
 import { UserFiles } from './userfiles.js';
 import { browserTools } from './tools/browser.js';
@@ -91,6 +93,8 @@ async function main() {
   app.kith = new Kith();
   app.registry.add(kithTools(app));
   if (cfg.sounds?.enabled !== false) app.registry.add(soundTools(app));
+  app.triggers = new Triggers(db); // phrases that set something off when said in a call
+  app.registry.add(triggerTools(app));
   app.registry.add(fileTools(app));
   if (cfg.browser.enabled) {
     app.browser = new WebBrowser(); // Chrome itself only starts the first time he uses it

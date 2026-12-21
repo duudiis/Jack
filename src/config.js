@@ -13,6 +13,8 @@ export const defaults = {
   name: 'Jack',
   // other spellings speech recognition may produce for the name
   aliases: ['jack', 'jaque', 'jéqui', 'jacky'],
+  // Other names he answers to, as real as his own: saying one calls him.
+  nicknames: ['Beaver'],
   // How speech recognition tends to write his name when it gets it wrong. "sure" are words nobody
   // says otherwise, so they count as his name anywhere. "maybe" are real words ("check"), which
   // count only where a name is called: opening a line or a clause, or after "ô", "ei", "valeu"...,
@@ -132,7 +134,7 @@ export const defaults = {
       'Your web browser (pages that need clicking, typing or a look)': ['browser_open', 'browser_act', 'browser_view', 'browser_close'],
       'Steam (profiles, libraries, achievements, friends, searching the store, linking accounts)': ['steam_profile', 'steam_games', 'steam_user_content', 'steam_achievements', 'steam_friends', 'steam_store_search', 'link_steam', 'unlink_account'],
       'The Discord server (people, roles, moderation, channels, older messages, polls, threads)': ['list_members', 'member_info', 'list_channels', 'search_messages', 'send_dm', 'edit_message', 'delete_message', 'create_poll', 'create_thread', 'set_nickname', 'move_member', 'disconnect_member', 'voice_mute', 'moderate_member', 'manage_roles', 'read_audit_log'],
-      'Reminders tied to an event, and promises on file': ['remind_when', 'list_commitments', 'close_commitment'],
+      'Reminders tied to an event, trigger words (something that happens every time a phrase is said), and promises on file': ['remind_when', 'trigger_words', 'list_commitments', 'close_commitment'],
       'Your memory (how something changed over time, past calls, forgetting)': ['timeline', 'list_sessions', 'forget'],
       'Your own settings (voices, listening, language, chattiness, speech engine, model, status, style rules)': ['list_voices', 'set_listening', 'set_language_lock', 'set_chattiness', 'get_speech_settings', 'switch_speech_engine', 'switch_model', 'status', 'list_style_rules', 'remove_style_rule'],
     },
@@ -196,6 +198,6 @@ export function saveConfig(patch) {
 
 /** Matches the bot's name as a whole word. `extra` adds names it has been given at runtime (a nickname). */
 export function nameRegex(extra = []) {
-  const names = [cfg.name, ...(cfg.aliases || []), ...(cfg.heardAs?.sure || []), ...(extra || [])].filter(Boolean).map((n) => n.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const names = [cfg.name, ...(cfg.aliases || []), ...(cfg.nicknames || []), ...(cfg.heardAs?.sure || []), ...(extra || [])].filter(Boolean).map((n) => n.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
   return new RegExp(`(?<![\\p{L}\\p{N}])(${[...new Set(names)].join('|')})(?![\\p{L}\\p{N}])`, 'iu');
 }

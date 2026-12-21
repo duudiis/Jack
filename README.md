@@ -69,6 +69,10 @@ looks one up:
   files, convert between formats, and generate images.
 - **Music:** plays through a separate music bot, looking in a catalogue and on
   YouTube, and only puts a song on when it clearly is the one that was asked for.
+- **Trigger words:** "every time I say *de volta pro futuro*, play the theme".
+  A phrase, said by you, by someone else or by anyone, sets off a sound, a
+  fixed line, any tool, or an instruction for him, with a tolerance for what
+  speech recognition gets wrong.
 - **Everything else:** timers and reminders tied to events ("when I start
   playing"), a soundboard, Steam libraries ("what can we all play tonight?"),
   dice, and looking at a screen someone is sharing on [Kith](https://github.com/duudiis/Kith).
@@ -173,7 +177,7 @@ for XTTS-v2, or the lighter Kokoro); the file worker needs `Pillow`,
 on first start into `models/`.
 
 ```bash
-npm test                      # 47 checks, no network or models
+npm test                      # 48 checks, no network or models
 node test/discord_check.js    # token, intents and permissions, without joining a call
 start.bat                     # start him; closing the window makes him leave and save
 ```

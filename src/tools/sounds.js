@@ -87,6 +87,37 @@ export function soundTools(app) {
     return out.held ? 'no gap' : out.interrupted ? 'cut' : 'played';
   }
 
+  /** A sound file (a link or a path on this PC) as audio ready to play in the call. Kept in memory for the next time. */
+  async function load(file) {
+    const seconds = cfg.sounds?.maxSeconds ?? 12;
+    const volume = Math.max(0.05, Math.min(1.5, (app.settings?.get?.('volume') ?? 1) * (cfg.sounds?.volume ?? 0.6)));
+    const key = `${file}|${seconds}|${volume.toFixed(2)}`;
+    let pcm = cache.get(key);
+    if (pcm) return pcm;
+    let local = file;
+    const remote = /^https?:[/][/]/i.test(file);
+    if (remote) {
+      const got = await download(file);
+      if (got.size > 8 * 1024 * 1024) throw new Error('that file is too big to be a sound effect');
+      local = got.path;
+    }
+    pcm = await toPcm(local, { seconds, volume });
+    if (remote) fs.rm(local, { force: true }, () => {}); // only the converted sound is kept, in memory
+    cache.set(key, pcm);
+    if (cache.size > 16) cache.delete(cache.keys().next().value);
+    return pcm;
+  }
+
+  /** True when there have been too many sounds in the last minute. */
+  function tooMany() {
+    const now = Date.now();
+    while (played.length && now - played[0] > 60000) played.shift();
+    return played.length >= (cfg.sounds?.perMinute ?? 8);
+  }
+
+  // what trigger words use to play a sound without going through the tool
+  app.sounds = { find, load, playInCall, tooMany, played: () => played.push(Date.now()) };
+
   return [
     {
       name: 'soundboard',
@@ -111,8 +142,7 @@ export function soundTools(app) {
 
         if (!session?.active) return 'You are not in a call right now, so there is nowhere to play it.';
         const now = Date.now();
-        while (played.length && now - played[0] > 60000) played.shift();
-        if (played.length >= (cfg.sounds?.perMinute ?? 8)) return 'Not now: that is a lot of sounds in one minute. Give it a moment.';
+        if (tooMany()) return 'Not now: that is a lot of sounds in one minute. Give it a moment.';
 
         let name = query;
         let file = null;
@@ -129,22 +159,7 @@ export function soundTools(app) {
           file = chosen.url;
         }
 
-        const seconds = cfg.sounds?.maxSeconds ?? 12;
-        const volume = Math.max(0.05, Math.min(1.5, (app.settings?.get?.('volume') ?? 1) * (cfg.sounds?.volume ?? 0.6)));
-        const key = `${file}|${seconds}|${volume.toFixed(2)}`;
-        let pcm = cache.get(key);
-        if (!pcm) {
-          let local = file;
-          if (/^https?:\/\//i.test(file)) {
-            const got = await download(file);
-            if (got.size > 8 * 1024 * 1024) return 'That file is too big to be a sound effect.';
-            local = got.path;
-          }
-          pcm = await toPcm(local, { seconds, volume });
-          if (/^https?:\/\//i.test(file)) fs.rm(local, { force: true }, () => {}); // only the converted sound is kept, in memory
-          cache.set(key, pcm);
-          if (cache.size > 16) cache.delete(cache.keys().next().value);
-        }
+        const pcm = await load(file);
         const how = await playInCall(session, pcm, name);
         if (how === 'dropped') return 'It could not be played: you had already finished speaking. Try again.';
         if (how === 'no gap') return `Not played: people were talking the whole time and "${name}" never got a gap. Try again in a moment.`;

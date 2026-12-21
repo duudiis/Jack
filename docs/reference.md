@@ -128,6 +128,18 @@ Defaults are in `src/config.js`. Put only what you want to change in `config.jso
   converted with ffmpeg and played as his own audio, cut to
   `sounds.maxSeconds` (12) at `sounds.volume` (0.6) of his voice volume, at most `sounds.perMinute`
   (8). Nothing is kept on disk. It also works when asked in a DM while he is in a call.
+- **Trigger words:** "Jack, toda vez que eu falar 'de volta pro futuro', toca o tema do filme" sets
+  up a phrase that makes something happen whenever it is heard in the call (`trigger_words`). It
+  can be tied to the person asking, to other people by name, or to anyone. What happens is a
+  soundboard sound, a fixed line in his voice, any tool with a fixed input (a song, a message, a
+  timer), all three at once and without the model, or an instruction he is called with each time
+  ("tell a random joke"). Each trigger has a `tolerance` for transcript mistakes (the share of the
+  phrase's letters that may come out wrong, 20% by default), other wordings it also answers to, an
+  option to count only when the phrase is the whole line, a wait before it can go off again (15
+  seconds) and a chance. A tool run by a trigger acts for whoever set it up, with their
+  permissions. Said to him by name, a phrase sets nothing off: he is told and decides. Being told
+  to be quiet silences triggers too. A trigger's sound is kept in `data/triggers`.
+- **Other names:** `nicknames` in the config (`["Beaver"]`) are names that call him just like his own.
 - **Music, the right song:** a name is looked up in the catalogue (Deezer) and on YouTube together.
   `music_play` plays it only when one result clearly is what was asked (every word of the name in its
   title or artist, and not a remix, live take or cover nobody asked for); otherwise it plays nothing

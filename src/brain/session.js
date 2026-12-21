@@ -273,7 +273,72 @@ export class Session {
     this.lastHumanAt = Date.now();
     log.info(`${name}: ${res.text}`);
     this.maybeSegment();
+    if (this.fireTrigger(line)) return;
     await this.decide(line);
+  }
+
+  /**
+   * A trigger word was said (see src/triggers.js): do what was set up for it. Sounds, fixed lines
+   * and tool runs happen here, at once, without the model. Returns true when the line needs
+   * nothing more from him.
+   */
+  fireTrigger(line) {
+    const triggers = this.app.triggers;
+    if (!triggers?.list.length) return false;
+    // Said to him by name ("Jack, tira aquele gatilho do de volta pro futuro"): nothing goes off by
+    // itself. He is told the phrase is in the line, and decides whether it was meant to set it off.
+    if (this.nameUse(line.text) === 'called') {
+      const t = triggers.match(line.text, line.userId, this.guildId, { peek: true });
+      if (t) this.addLine({ kind: 'event', text: `That line holds a trigger phrase (number ${t.id}: ${triggers.describe(t)}). It did not go off, because they were talking to you: if they meant to set it off, do it yourself; if they are talking about the trigger, do not.` });
+      return false;
+    }
+    if (this.app.settings.muted) return false; // told to be quiet: that covers these too
+    const t = triggers.match(line.text, line.userId, this.guildId);
+    if (!t) return false;
+    const said = `${line.name} said "${t.phrase}", a trigger phrase${t.byName && t.byName !== line.name ? ` ${t.byName} set up` : ''}`;
+    log.info(`trigger ${t.id} "${t.phrase}" (${line.name}) -> ${t.does}`);
+    if (t.does === 'do') {
+      this.requestTurn({ reason: `${said}: every time it is said, you are to do this: ${t.text}\nDo it now, as if they had asked you by name, without commenting on the trigger itself.`, requester: line, direct: true });
+      return true;
+    }
+    const failed = (e) => {
+      log.warn(`trigger ${t.id} failed:`, e.message);
+      this.addLine({ kind: 'event', text: `${said}, but it failed: ${truncate(e.message, 160)}` });
+    };
+    if (t.does === 'sound') {
+      const pcm = triggers.audio(t.id);
+      const sounds = this.app.sounds;
+      if (!pcm || !sounds) return failed(new Error('its sound is not on disk any more: set the trigger again')), true;
+      if (sounds.tooMany()) return true;
+      sounds.played();
+      this.addLine({ kind: 'event', text: `${said}: the sound "${t.sound?.name}" played by itself.` });
+      sounds.playInCall(this, pcm, t.sound?.name).catch(failed);
+      return true;
+    }
+    if (t.does === 'say') {
+      this.sayNow(t.text);
+      return true;
+    }
+    // any tool, with the input it was given: it acts for whoever set the trigger up, with their permissions
+    const fill = (v) => (typeof v === 'string' ? v.replaceAll('{speaker}', line.name) : Array.isArray(v) ? v.map(fill) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, fill(x)])) : v);
+    const ctx = { session: this, mode: 'voice', requester: t.by || line.userId, requesterName: t.byName || line.name, triggerTs: line.ts, ownerId: this.app.ownerId, ownerName: this.memory.personName(this.app.ownerId), guildId: this.guildId, byTrigger: t.id };
+    this.app.registry
+      .run({ id: `trigger-${t.id}`, name: t.tool, input: fill(t.input) }, ctx)
+      .then((r) => this.addLine({ kind: 'event', text: `${said}: ${t.tool} ran by itself. Result: ${truncate(String(r.content), 240)}` }))
+      .catch(failed);
+    return true;
+  }
+
+  /** Says a fixed line out loud right now, without a turn: in order with what he is saying, or on its own. */
+  sayNow(text) {
+    const reply = this.turn?.reply;
+    if (reply && !reply.closed && !reply.ended) reply.push(text);
+    else {
+      const own = this.speaker.begin({});
+      own.push(text);
+      own.end();
+    }
+    this.addLine({ kind: 'bot', text, name: cfg.name, pend: false, meta: { trigger: true } });
   }
 
   /** Someone paused. Transcribe what they said so far; act on it now if it sounds finished. */
@@ -378,7 +443,7 @@ export class Session {
   }
 
   sttPrompt() {
-    const words = [cfg.name, ...this.people().map((p) => p.name.split(/\s+/)[0]), ...this.memory.lexicon(12).map((l) => l.term)];
+    const words = [cfg.name, ...(cfg.nicknames || []), ...this.people().map((p) => p.name.split(/\s+/)[0]), ...(this.app.triggers?.phrases(this.guildId).slice(0, 5) || []), ...this.memory.lexicon(12).map((l) => l.term)];
     return truncate([...new Set(words)].join(', '), 220);
   }
 
