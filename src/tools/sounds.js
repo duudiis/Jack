@@ -38,8 +38,8 @@ export async function searchInstants(query, fetcher = fetch) {
     const found = [...html.matchAll(/onclick="play\('([^']+\.(?:mp3|ogg|wav|m4a))'[^"]*"[\s\S]{0,600}?class="instant-link[^"]*"[^>]*>([^<]+)</gi)].map((m) => ({ url: new URL(unescape(m[1]), SITE).href, name: unescape(m[2]) }));
     // with nothing to show, the page lists popular sounds instead: results that share no word with the name are those
     const words = String(query).normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 3);
-    const related = !words.length || found.some((x) => words.some((w) => flat(x.name).includes(w)));
-    if (found.length) return related ? keep(found) : [];
+    const shares = (x) => words.some((w) => flat(x.name).includes(w));
+    if (found.length) return keep(!words.length || shares(found[0]) ? found : found.filter(shares));
   } catch (e) {
     problem = e;
   }
