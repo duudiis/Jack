@@ -28,7 +28,7 @@ export function adminTools(app) {
       name: 'switch_model',
       tier: 'owner',
       description: 'Point one of your roles at another provider or model (for example move the brain between Claude and ChatGPT). Applies from the next call onward and is saved.',
-      schema: input({ role: E(ROLES, 'which role'), provider: E(['anthropic', 'openai', 'mock'], 'model provider'), model: S('model id, e.g. claude-opus-5-5'), effort: E(['low', 'medium', 'high'], 'optional reasoning effort') }, ['role']),
+      schema: input({ role: E(ROLES, 'which role'), provider: E(['anthropic', 'openai', 'mock'], 'model provider'), model: S('model id, e.g. claude-opus-5-6'), effort: E(['low', 'medium', 'high'], 'optional reasoning effort') }, ['role']),
       run: async ({ role, provider, model, effort }, ctx) => {
         if (!provider && !model && !effort) return 'Say which provider, model or effort to change.';
         if (provider && provider !== cfg.llm.roles[role].provider && !model) return 'Switching provider needs a model id too.';

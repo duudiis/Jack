@@ -50,12 +50,12 @@ export const defaults = {
       // The "should I speak?" check. gpt-5.6-luna got every test case right, voice chess included,
       // where Haiku missed some. If OpenAI is unreachable, the fallback takes over.
       gate: { provider: 'openai', model: 'gpt-5.6-luna', effort: 'none', maxTokens: 60, fallback: { provider: 'anthropic', model: 'claude-haiku-5-5', thinking: 'off', effort: 'low', maxTokens: 60 } },
-      // Opus 5.5 at standard speed and low effort: half the price of its fast mode, about twice Sonnet's.
-      // Cheaper: { model: 'claude-sonnet-5-5', thinking: 'off' } (Sonnet can switch thinking off, Opus cannot).
-      // Quicker to the first word: add speed: 'fast' to Opus, at twice its price.
-      brain: { provider: 'anthropic', model: 'claude-opus-5-5', effort: 'low', maxTokens: 4000 },
+      // Opus 5.6 at low effort: the same price as Opus 5.5, about twice Sonnet's. It always thinks; effort is the dial.
+      // Cheaper: { model: 'claude-sonnet-5-6' }, or { model: 'claude-sonnet-5-5', thinking: 'off' } (the one Sonnet that can switch thinking off).
+      // Quicker to the first word: { model: 'claude-opus-5-5', speed: 'fast' }, at twice the price (Opus 5.6 has no fast mode).
+      brain: { provider: 'anthropic', model: 'claude-opus-5-6', effort: 'low', maxTokens: 4000 },
       scribe: { provider: 'anthropic', model: 'claude-haiku-5-5', maxTokens: 2500 },
-      consolidator: { provider: 'anthropic', model: 'claude-opus-5-5', effort: 'medium', maxTokens: 12000 },
+      consolidator: { provider: 'anthropic', model: 'claude-opus-5-6', effort: 'medium', maxTokens: 12000 },
       recall: { provider: 'anthropic', model: 'claude-haiku-5-5', maxTokens: 3000 },
     },
     openai: { baseUrl: 'https://api.openai.com/v1' },

@@ -253,9 +253,10 @@ Defaults are in `src/config.js`. Put only what you want to change in `config.jso
   falling back to Claude Haiku if OpenAI is unreachable.
 - **Voice liveliness:** `speech.tts.temperature` (default 0.85), `top_p`, `top_k` and
   `repetition_penalty` (default 6). Higher temperature is livelier; too high slurs words.
-- **Brain model and cost:** the brain runs Claude Opus 5.5 at standard speed and low effort. Cheaper,
-  at about half the cost: `"llm": { "roles": { "brain": { "model": "claude-sonnet-5-5", "thinking": "off" } } }`.
-  Quicker to the first word, at twice the cost: `"llm": { "roles": { "brain": { "speed": "fast" } } }`.
+- **Brain model and cost:** the brain runs Claude Opus 5.6 at low effort. Cheaper, at about half
+  the cost: `"llm": { "roles": { "brain": { "model": "claude-sonnet-5-6" } } }`. Quicker to the
+  first word, at twice the cost, on the previous Opus (5.6 has no fast mode):
+  `"llm": { "roles": { "brain": { "model": "claude-opus-5-5", "speed": "fast" } } }`.
   Every request resends the tools, the briefing and the call so far, so four things keep it
   small: about half of the tools (the rarely used ones, grouped under `tools.hidden` in the config)
   are kept out of the request and brought into reach with his own `find_tools` tool, the same on

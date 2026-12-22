@@ -14,7 +14,7 @@ const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
 // his own find_tools returns their names as tool references the API adds their definitions in place,
 // without touching the cached prefix. (Claude's server-side tool search is not used: its results live
 // in blocks of their own, and one that came back incomplete made every later request fail.)
-const supportsFallback = (model) => /opus-5|sonnet-5-5|fable|mythos/.test(model);
+const supportsFallback = (model) => /opus-5|sonnet-5-[56]|fable|mythos/.test(model);
 
 export class AnthropicProvider {
   name = 'anthropic';
@@ -217,6 +217,9 @@ export class AnthropicProvider {
       delete p.thinking;
       message = await this.client.messages.create(p, options);
     }
+    // Newer models can stop without having matched the schema; what they wrote is not to be used. Asking again usually works.
+    if (message.stop_reason === 'schema_enforcement_failed') message = await this.client.messages.create(p, options);
+    if (message.stop_reason === 'schema_enforcement_failed') throw new Error('the model could not produce a reply matching the schema');
     if (message.stop_reason === 'refusal') throw new Error('the model declined this request');
     const text = message.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
     const parsed = parseJson(text);

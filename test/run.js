@@ -575,7 +575,7 @@ const convo = [
 ];
 await test('Claude request: roles alternate correctly, native blocks replayed untouched, cache markers set', () => {
   process.env.ANTHROPIC_API_KEY ||= 'test-key-not-used';
-  const p = new AnthropicProvider({}).params({ model: 'claude-opus-5-5', system: 'SYS', conversation: convo, tools: registry.defs(['set_timer', 'cancel_timer']), effort: 'low', maxTokens: 100 });
+  const p = new AnthropicProvider({}).params({ model: 'claude-opus-5-6', system: 'SYS', conversation: convo, tools: registry.defs(['set_timer', 'cancel_timer']), effort: 'low', maxTokens: 100 });
   assert.deepEqual(p.messages.map((m) => m.role), ['user', 'assistant', 'user', 'assistant', 'user']);
   assert.equal(p.messages[1].content[0].type, 'tool_use');
   assert.equal(p.messages[2].content[0].tool_use_id, 'c1');

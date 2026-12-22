@@ -27,7 +27,7 @@ export function addUsage(total, u) {
 }
 
 // US dollars per million tokens: input, output, cache read, cache write (5-minute cache)
-const PRICES = { 'claude-sonnet-5-5': [2, 10, 0.1, 2.5], 'claude-opus-5-5': [4, 20, 0.2, 5] };
+const PRICES = { 'claude-sonnet-5-5': [2, 10, 0.1, 2.5], 'claude-sonnet-5-6': [2, 10, 0.1, 2.5], 'claude-opus-5-5': [4, 20, 0.2, 5], 'claude-opus-5-6': [4, 20, 0.2, 5] };
 
 /** "412 requests: 3.1M tokens read from cache, 96k written, 12k new input, 31k output (about $1.02)" */
 export function describeUsage(u, role = null) {
