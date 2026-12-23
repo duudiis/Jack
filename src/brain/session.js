@@ -298,7 +298,7 @@ export class Session {
     const said = `${line.name} said "${t.phrase}", a trigger phrase${t.byName && t.byName !== line.name ? ` ${t.byName} set up` : ''}`;
     log.info(`trigger ${t.id} "${t.phrase}" (${line.name}) -> ${t.does}`);
     if (t.does === 'do') {
-      this.requestTurn({ reason: `${said}: every time it is said, you are to do this: ${t.text}\nDo it now, as if they had asked you by name, without commenting on the trigger itself.`, requester: line, direct: true, alsoAsked: [t.by || 'unknown', ...(t.with || [])] }); // whoever wrote the instruction has a say in it
+      this.requestTurn({ reason: `${said}: every time it is said, you are to do this: ${t.text}\nDo it now, as if they had asked you by name, without commenting on the trigger itself.`, requester: line, direct: true });
       return true;
     }
     const failed = (e) => {
@@ -321,7 +321,7 @@ export class Session {
     }
     // any tool, with the input it was given: it acts for whoever set the trigger up, with their permissions
     const fill = (v) => (typeof v === 'string' ? v.replaceAll('{speaker}', line.name) : Array.isArray(v) ? v.map(fill) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, fill(x)])) : v);
-    const ctx = { session: this, mode: 'voice', requester: t.by || line.userId, requesterName: t.byName || line.name, triggerTs: line.ts, ownerId: this.app.ownerId, ownerName: this.memory.personName(this.app.ownerId), guildId: this.guildId, byTrigger: t.id, alsoAsked: new Set([...(t.by ? [] : ['unknown']), ...(t.with || [])]) };
+    const ctx = { session: this, mode: 'voice', requester: t.by || line.userId, requesterName: t.byName || line.name, triggerTs: line.ts, ownerId: this.app.ownerId, ownerName: this.memory.personName(this.app.ownerId), guildId: this.guildId, byTrigger: t.id };
     this.app.registry
       .run({ id: `trigger-${t.id}`, name: t.tool, input: fill(t.input) }, ctx)
       .then((r) => this.addLine({ kind: 'event', text: `${said}: ${t.tool} ran by itself. Result: ${truncate(String(r.content), 240)}` }))
@@ -460,10 +460,7 @@ export class Session {
   steering(turn) {
     const lines = this.missed.filter((l) => !l.steered && (this.nameUse(l.text) === 'called' || (l.userId && l.userId === turn.requesterId)));
     if (!lines.length) return null;
-    for (const l of lines) {
-      l.steered = true;
-      if (l.userId && l.userId !== turn.requesterId) turn.alsoAsked.add(l.userId); // someone else has a say in this turn now
-    }
+    for (const l of lines) l.steered = true;
     this.missed = this.missed.filter((l) => !lines.includes(l));
     this.pending = this.pending.filter((s) => !lines.some((l) => l.str === s)); // they reach him here, not again with the next lines
     if (this.dirty?.steered) this.dirty = null;
@@ -500,7 +497,7 @@ export class Session {
     if (called.length) {
       const last = called.at(-1);
       this.logGate(last, { decision: 'respond', kind: 'addressed', confidence: 1, reason: 'name, while busy' }, true);
-      return this.requestTurn({ reason: `While you were busy, ${[...new Set(called.map((l) => l.name))].join(' and ')} said your name and spoke to you (it is in the transcript above). Answer now, taking into account what was said after.`, requester: last, direct: true, alsoAsked: called.map((l) => l.userId) });
+      return this.requestTurn({ reason: `While you were busy, ${[...new Set(called.map((l) => l.name))].join(' and ')} said your name and spoke to you (it is in the transcript above). Answer now, taking into account what was said after.`, requester: last, direct: true });
     }
     if (settings.muted) return;
     const now = Date.now();
@@ -653,7 +650,6 @@ export class Session {
       out.push({
         reason: `While you were busy, ${voice.length} more things came up for you:\n${voice.map((w, i) => `  ${i + 1}. ${w.reason}`).join('\n')}\nIt is all in the transcript above. Answer once, to the room as it is now: cover what still matters, and skip anything already answered, repeated or overtaken by what was said after it.`,
         requester: latest.requester || voice.findLast((w) => w.requester)?.requester || null,
-        alsoAsked: voice.flatMap((w) => [w.requester?.userId, ...(w.alsoAsked || [])]), // one turn, several people's words
         direct: true,
         at: Math.min(...voice.map((w) => w.at)),
       });
@@ -871,10 +867,10 @@ export class Session {
     return `\nThis came up while you were still talking${prev ? ` to ${prev}` : ''}, and you are only getting to it now, right after finishing. So do not start cold: open with a short natural bridge${first && !same ? ` that turns to ${first}` : ''}, the way a person moves on to the next thing in a conversation (${examples}). Your own words, a different one each time, in the language being spoken, flowing straight into the answer. If you ${PASS}, say nothing at all.`;
   }
 
-  async runTurn({ reason, requester = null, direct = true, mode = 'voice', channel = null, resume = false, at = null, images = null, retried = false, continued = 0, alsoAsked = [] }) {
+  async runTurn({ reason, requester = null, direct = true, mode = 'voice', channel = null, resume = false, at = null, images = null, retried = false, continued = 0 }) {
     if (!this.active || this.turn) return;
     const { llm, registry } = this.app;
-    const turn = (this.turn = { abort: new AbortController(), direct, startedAt: Date.now(), requester, requesterId: requester?.userId ?? null, reply: null, dropped: false, alsoAsked: new Set([...alsoAsked].filter((id) => id && id !== requester?.userId)) });
+    const turn = (this.turn = { abort: new AbortController(), direct, startedAt: Date.now(), requester, requesterId: requester?.userId ?? null, reply: null, dropped: false });
     const t0 = Date.now();
     let reply = null;
     let again = null;
@@ -933,9 +929,7 @@ export class Session {
       }, 500);
       const res = await runLoop({
         llm, system: this.system, conversation: this.conversation, registry, signal: turn.abort.signal, usage: this.usage, maxIterations: cfg.behavior.maxToolSteps ?? 40,
-        // alsoAsked: other people whose words reached him during this turn. What belongs to one person
-        // (their home) must not be moved by somebody else's words just because the turn is theirs.
-        ctx: { ...this.toolCtx({ requester, mode, channel }), alsoAsked: turn.alsoAsked },
+        ctx: this.toolCtx({ requester, mode, channel }),
         onText: (delta) => {
           written += delta;
           if (reply) for (const s of splitter.feed(delta)) say(s);
@@ -991,7 +985,6 @@ export class Session {
           const next = {
             reason: `${res.capped ? 'You paused this job after many steps to take stock' : 'You were cut off in the middle of this job'}, and it is not finished (${t.asked}). Carry on now from where it stands, without recapping and with few words, and keep to everything that was asked, including what they wanted along the way (a picture of each stage in the chat, updates). If someone told you meanwhile to stop or to change course, do that instead; if it turns out to be done, say so in one line.`,
             requester: t.by ? { ...requester, userId: t.by.userId, name: t.by.name } : requester, direct: true, mode, channel, continued: continued + 1,
-            alsoAsked: [...turn.alsoAsked, requester?.userId],
           };
           if (res.capped) again = next;
           else {
@@ -1068,7 +1061,7 @@ export class Session {
         log.warn(`the model refused the conversation (${truncate(message, 200)}): starting it afresh from the summary and trying this turn again`);
         if (job.steps >= 2 || continued) this.rememberTask(job, { requester, reason, continued, unfinished: true }); // so the fresh start knows the job in hand
         this.rollOverIfNeeded(true);
-        again = { reason, requester, direct, mode, channel, resume, at, images, retried: true, continued, alsoAsked: [...turn.alsoAsked] };
+        again = { reason, requester, direct, mode, channel, resume, at, images, retried: true, continued };
       } else log.error(`turn failed: ${llm.explain('brain', e)}`);
     } finally {
       this.turn = null;

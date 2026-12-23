@@ -247,9 +247,6 @@ export async function startBot(app) {
       const name = msg.member?.displayName || msg.author.globalName || msg.author.username;
       const mentionsBot = msg.mentions?.users?.has(client.user.id) || msg.mentions?.repliedUser?.id === client.user.id;
       const text = truncate((msg.content || '').replace(new RegExp(`<@!?${client.user.id}>`, 'g'), `@${cfg.name}`), 4000);
-      // the address a sign-in ended on: used here and then gone, never shown to the model or remembered
-      const signIn = msg.author.bot ? null : await app.integrations?.takeMessage(msg.author.id, msg.content);
-      if (signIn) return void (await msg.author.send(signIn));
       const session = app.session;
 
       // While he is in a call there is one Jack: a message on the call's server and a private

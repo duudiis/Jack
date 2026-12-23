@@ -12,7 +12,6 @@
     "start": "node --disable-warning=ExperimentalWarning src/index.js",
     "sim": "node --disable-warning=ExperimentalWarning test/sim.js",
     "test": "node --disable-warning=ExperimentalWarning test/run.js",
-    "home-check": "node --disable-warning=ExperimentalWarning src/jobs/home-check.js",
     "consolidate": "node --disable-warning=ExperimentalWarning src/jobs/consolidate.js --pending",
     "rebuild": "node --disable-warning=ExperimentalWarning src/jobs/rebuild.js"
   },

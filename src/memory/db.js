@@ -130,19 +130,6 @@ CREATE TABLE IF NOT EXISTS accounts (
   PRIMARY KEY (user_id, service)
 );
 
--- Accounts people connected with a sign-in of their own (see src/integrations.js). The secret is encrypted.
-CREATE TABLE IF NOT EXISTS integrations (
-  user_id TEXT NOT NULL, service TEXT NOT NULL, secret TEXT NOT NULL,
-  linked_at INTEGER, expired INTEGER NOT NULL DEFAULT 0,
-  PRIMARY KEY (user_id, service)
-);
-
--- What people let others use in their home: a thing's id, a room's id or 'all'; grantee '*' is anyone.
-CREATE TABLE IF NOT EXISTS home_grants (
-  owner_id TEXT NOT NULL, grantee TEXT NOT NULL, target TEXT NOT NULL, label TEXT, granted_at INTEGER,
-  PRIMARY KEY (owner_id, grantee, target)
-);
-
 -- What is known about a game on a store (multiplayer? co-op? genres), cached so it is asked once.
 CREATE TABLE IF NOT EXISTS store_apps (
   service TEXT NOT NULL, app_id TEXT NOT NULL, name TEXT, data TEXT, fetched_at INTEGER,
