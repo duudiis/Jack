@@ -749,6 +749,45 @@ await test('quote quiz: real lines, answers kept secret until the end, one guess
   assert.equal((await quiz.favourites({ guildId: 'g1', authors: quiz.authors('g1') })).some((w) => w.word === 'gurizada'), false);
 });
 
+// ------------------------------------------------------------------ tool calls that are not valid JSON
+
+await test('a tool call with invalid JSON is not run and goes back to the model, without losing the turn', async () => {
+  const { AnthropicProvider } = await import('../src/llm/anthropic.js');
+  const { runLoop } = await import('../src/brain/loop.js');
+  const sse = (args, stop) => {
+    const start = (index, content_block) => ({ type: 'content_block_start', index, content_block });
+    const events = [{ type: 'message_start', message: { id: 'm', type: 'message', role: 'assistant', model: 'claude-haiku-5-5', content: [], stop_reason: null, usage: { input_tokens: 5, output_tokens: 1 } } }];
+    if (args == null) events.push(start(0, { type: 'text', text: '' }), { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'achei' } }, { type: 'content_block_stop', index: 0 });
+    else {
+      events.push(start(0, { type: 'tool_use', id: 'good', name: 'look', input: {} }), { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: '{"query": "ok"}' } }, { type: 'content_block_stop', index: 0 });
+      events.push(start(1, { type: 'tool_use', id: 'bad', name: 'look', input: {} }));
+      for (const part of args.match(/.{1,9}/g)) events.push({ type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json: part } });
+      events.push({ type: 'content_block_stop', index: 1 });
+    }
+    events.push({ type: 'message_delta', delta: { stop_reason: stop }, usage: { output_tokens: 9 } }, { type: 'message_stop' });
+    return new Response(events.map((e) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join(''), { headers: { 'content-type': 'text/event-stream' } });
+  };
+  // one the SDK cannot read at all, and one it would quietly cut short
+  for (const wrong of ['{"query": "pérola", "also": Bil}', '{"query": "ele disse "oi" e saiu"}']) {
+    const provider = new AnthropicProvider({ refusalFallback: false });
+    const bodies = [];
+    const replies = [sse(wrong, 'tool_use'), sse(null, 'end_turn')];
+    const { default: Anthropic } = await import('@anthropic-ai/sdk');
+    provider.client = new Anthropic({ apiKey: 'test', maxRetries: 0, fetch: async (_url, init) => (bodies.push(JSON.parse(init.body)), replies.shift()) });
+    const ran = [];
+    const reg = new ToolRegistry().add([{ name: 'look', description: 'x', schema: { type: 'object', properties: { query: { type: 'string' }, also: { type: 'array', items: { type: 'string' } } }, required: ['query'], additionalProperties: false }, run: async (i) => (ran.push(i.query), 'found') }]);
+    const res = await runLoop({ llm: { chat: (_role, req) => provider.chat({ model: 'claude-haiku-5-5', ...req }) }, conversation: [{ role: 'user', text: 'oi' }], registry: reg });
+    assert.equal(res.text, 'achei');
+    assert.deepEqual(ran, ['ok']); // the good call ran, the broken one did not
+    const [good, bad] = bodies[1].messages.at(-1).content;
+    assert.equal(good.is_error, undefined);
+    assert.equal(bad.tool_use_id, 'bad');
+    assert.equal(bad.is_error, true);
+    assert.match(typeof bad.content === 'string' ? bad.content : bad.content[0].text, /not valid JSON[\s\S]*INVALID_JSON/);
+    assert.deepEqual(bodies[1].messages.at(-2).content.map((b) => b.id), ['good', 'bad']);
+  }
+});
+
 // ------------------------------------------------------------------ reverse image search
 
 await test('reverse image search: reads the guess, trusts only close anime matches, links only for public pictures', async () => {

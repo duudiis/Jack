@@ -16,6 +16,14 @@ const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
 // in blocks of their own, and one that came back incomplete made every later request fail.)
 const supportsFallback = (model) => /opus-5|sonnet-5-[56]|fable|mythos/.test(model);
 
+function parseStrict(text) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
 export class AnthropicProvider {
   name = 'anthropic';
 
@@ -161,7 +169,14 @@ export class AnthropicProvider {
     let tool = null;
     let json = '';
     let handed = false;
-    stream.on('streamEvent', (ev) => {
+    // Arguments arrive as the model writes them, so nobody has checked that they are valid JSON.
+    // A call that is not is kept, unread, and goes back to the model as an error to correct.
+    let partial = null;
+    const broken = new Map(); // call id -> what the model wrote
+    stream.on('streamEvent', (ev, snapshot) => {
+      partial = snapshot;
+      // the SDK's own reader forgives some mistakes by dropping what follows them, so check strictly
+      if (ev.type === 'content_block_stop' && tool && json && parseStrict(json) === undefined) broken.set(snapshot.content[ev.index].id, json);
       if (ev.type === 'content_block_start') {
         tool = ev.content_block?.type === 'tool_use' ? ev.content_block.name : null;
         json = '';
@@ -185,11 +200,18 @@ export class AnthropicProvider {
       message = await stream.finalMessage();
     } catch (e) {
       if (e instanceof Anthropic.APIUserAbortError || req.signal?.aborted) return { aborted: true, text, toolCalls: [], stop: 'aborted' };
-      throw e;
+      // what the SDK cannot read at all ends its stream: carry on with the message as far as it got
+      const last = partial?.content.at(-1);
+      if (!((e instanceof SyntaxError || e?.cause instanceof SyntaxError) && last?.type === 'tool_use' && json)) throw e;
+      const { input: _unreadable, ...block } = Object.getOwnPropertyDescriptors(last);
+      const kept = { ...Object.fromEntries(Object.entries(block).filter(([, d]) => d.enumerable).map(([k, d]) => [k, d.value])), input: {} };
+      broken.set(kept.id, json);
+      message = { ...partial, content: [...partial.content.slice(0, -1), kept], stop_reason: 'tool_use' };
     }
+    if (broken.size) log.warn(`${broken.size} tool call(s) with invalid JSON, sent back to be corrected: ${[...broken.values()].map((j) => j.slice(0, 160)).join(' | ')}`);
     return {
       text: message.content.filter((b) => b.type === 'text').map((b) => b.text).join(''),
-      toolCalls: message.content.filter((b) => b.type === 'tool_use').map((b) => ({ id: b.id, name: b.name, input: b.input })),
+      toolCalls: message.content.filter((b) => b.type === 'tool_use').map((b) => (broken.has(b.id) ? { id: b.id, name: b.name, input: null, rawInput: broken.get(b.id) } : { id: b.id, name: b.name, input: b.input })),
       stop: message.stop_reason,
       usage: message.usage,
       native: { provider: 'anthropic', model: message.model, content: message.content },

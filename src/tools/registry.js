@@ -138,7 +138,7 @@ export class ToolRegistry {
     const done = (content, isError = false, images = null) => ({ id: call.id, name: call.name, content: truncate(typeof content === 'string' ? content : JSON.stringify(content), this.tools.get(call.name)?.maxChars || 7000), isError, ...(images?.length ? { images } : {}) });
     const tool = this.tools.get(call.name);
     if (!tool) return done(`There is no tool called ${call.name}.`, true);
-    if (call.input === null || call.input === undefined) return done(JSON.stringify({ INVALID_JSON: call.rawInput ?? null }), true);
+    if (call.input === null || call.input === undefined) return done(`Not run: the arguments were not valid JSON. Make the call again, corrected. If it had a "say" line, that was already heard: leave it empty.\n${JSON.stringify({ INVALID_JSON: call.rawInput ?? null })}`, true);
     const { say: _spoken, ...args } = call.input; // "say" was for the listeners, not for the tool
     const problem = validate(tool.schema, args);
     if (problem) return done(`Invalid input: ${problem}.`, true);
