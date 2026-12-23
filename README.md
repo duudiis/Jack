@@ -69,6 +69,7 @@ looks one up:
   files, convert between formats, and generate images.
 - **Music:** plays through a separate music bot, looking in a catalogue and on
   YouTube, and only puts a song on when it clearly is the one that was asked for.
+- **"Quem disse isso?":** a quiz he hosts with things you really said in past calls.
 - **Trigger words:** "every time I say *de volta pro futuro*, play the theme".
   A phrase, said by you, by someone else or by anyone, sets off a sound, a
   fixed line, any tool, or an instruction for him, with a tolerance for what

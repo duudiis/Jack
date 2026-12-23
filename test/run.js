@@ -674,6 +674,78 @@ await test('derived memory can be wiped and rebuilt; the archive and manual fact
   assert.ok(memory.lexicon().some((l) => l.term === 'bizarro'));
 });
 
+// ------------------------------------------------------------------ the quote quiz
+
+await test('quote quiz: real lines, answers kept secret until the end, one guess each, points and table', async () => {
+  const { Quiz, quotable, sameEnding } = await import('../src/quiz.js');
+  const { quizTools } = await import('../src/tools/quiz.js');
+  assert.equal(quotable('eu comprei três geladeiras e nenhuma delas gela direito'), true);
+  assert.equal(quotable('vai vai vai vai vai vai vai pra lá'), false);
+  assert.equal(quotable('me liga no 99887766 amanhã de manhã cedo'), false);
+  assert.equal(sameEnding('foi o motorista do aviao', 'motorista do avião?'), true);
+  assert.equal(sameEnding('o piloto', 'motorista do avião?'), false);
+
+  const qdb = openDatabase(':memory:');
+  const mem = new Memory(qdb, null);
+  const ids = { Rafa: RAFA, Pedro: PEDRO, Bia: '333333333333333333', Leo: '444444444444444444' };
+  const things = ['geladeira', 'bicicleta', 'capivara', 'churrasqueira', 'enciclopédia'];
+  for (const [name, id] of Object.entries(ids)) {
+    mem.seePerson({ id, name });
+    for (let i = 0; i < 45; i++) mem.db.run("INSERT INTO utterances (session_id, ts, kind, user_id, name, guild_id, text, present) VALUES ('old', ?, 'voice', ?, ?, 'g1', ?, '[]')", 1e12 + i, id, name, `${name === 'Leo' && i < 30 ? 'gurizada ' : i < 3 ? 'gurizada ' : ''}ontem comprei uma linda ${things[i % 5]} numero ${'abcdefghij'[i % 10]}${'klmnopqrst'[i % 9]}`);
+  }
+  // the forgotten, the secret-keepers and the current call never come up
+  const qset = new Settings(qdb);
+  let shown = '';
+  const qapp = {
+    db: qdb, memory: mem, settings: qset, findUser: async (ref) => ids[ref] || null,
+    llm: { json: async (role, { user }) => {
+      shown = user;
+      const quotes = [...user.matchAll(/^(\d+)\. \w+: (.+)$/gm)].slice(0, 12).map((m, i) => ({ n: Number(m[1]), fun: 9, ending: i % 4 === 0 ? m[2].split(' ').slice(-2).join(' ') : '' }));
+      return { quotes, words: /1\. gurizada/.test(user) ? [1] : [] };
+    } },
+  };
+  qapp.quiz = new Quiz(qapp);
+  const qreg = new ToolRegistry().add(quizTools(qapp));
+  const session = { id: 'now', focus: null, people: () => ['Rafa', 'Pedro', 'Bia'].map((n) => ({ id: ids[n], name: n })), setFocus(f) { this.focus = f; } };
+  const play = async (inp, by = 'Rafa') => (await qreg.run({ id: 't', name: 'quiz_play', input: inp }, { ...ctxOf(ids[by], by), session })).content;
+  await play({ action: 'leave_me_out' }, 'Bia');
+
+  const begun = await qreg.run({ id: 't', name: 'quiz_start', input: { say: 'bora', rounds: 6 } }, { ...ctxOf(RAFA, 'Rafa'), session });
+  assert.match(begun.content, /Question 1 of 6/);
+  assert.deepEqual(begun.tools, ['quiz_play']);
+  assert.doesNotMatch(shown, /\d\. Bia:/); // she asked to be left out
+  assert.equal(session.focus.users.length, 3);
+  const quiz = qapp.quiz;
+  const said = (q) => (q.kind === 'finish' ? q.ending : mem.personName(q.author));
+  const guessers = () => ['Rafa', 'Pedro', 'Bia'].filter((n) => quiz.question().kind === 'most' || ids[n] !== quiz.question().author);
+
+  // a wrong guess gives nothing away and cannot be repeated; the right one ends the question
+  const q1 = quiz.question();
+  const [a, b] = guessers();
+  const wrong = await play({ guesses: [{ player: a, answer: q1.kind === 'finish' ? 'nada disso' : Object.keys(ids).find((n) => ids[n] !== q1.author && n !== a) }] });
+  assert.match(wrong, /is wrong\. The question is still open/);
+  if (q1.kind === 'who') assert.doesNotMatch(wrong, /It was/);
+  assert.match(await play({ guesses: [{ player: a, answer: said(q1) }] }), /already guessed/);
+  const right = await play({ guesses: [{ player: b, answer: said(q1) }] });
+  assert.match(right, new RegExp(`${b} is RIGHT`));
+  assert.match(right, /Question 2 of 6/);
+  assert.equal(quiz.game.scores.get(ids[b]), q1.kind === 'finish' ? 2 : 1);
+
+  // your own line is worth nothing
+  while (quiz.question() && (quiz.question().kind === 'most' || quiz.question().author !== RAFA)) if (/last question/.test(await play({ action: 'skip' }))) break;
+  if (quiz.game) assert.match(await play({ guesses: [{ player: 'Rafa', answer: quiz.question().kind === 'finish' ? quiz.question().ending : 'eu' }] }), /own line: no point/);
+  let end = '';
+  while (quiz.game) end = await play({ action: 'skip' });
+  if (end) assert.match(end, /Final score/);
+  assert.equal(session.focus, null);
+  assert.match(await play({ action: 'ranking' }), new RegExp(`1\\. ${b}: `));
+  assert.ok(new Set(qdb.setting('quiz.used')).size >= 4); // asked lines do not come back
+
+  // who says a word the most is counted, not guessed
+  await qreg.run({ id: 't', name: 'quiz_start', input: { say: '', rounds: 3, kinds: ['most'] } }, { ...ctxOf(RAFA, 'Rafa'), session });
+  assert.match(await play({ guesses: [{ player: 'Pedro', answer: 'leo' }] }), /Pedro is RIGHT\. It is Leo: Leo 30/);
+});
+
 console.log(`\n${passed} passed, ${failures.length} failed`);
 if (failures.length) {
   console.log(failures.map((f) => ` - ${f}`).join('\n'));

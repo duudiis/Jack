@@ -30,6 +30,8 @@ import { soundTools } from './tools/sounds.js';
 import { Triggers } from './triggers.js';
 import { triggerTools } from './tools/triggers.js';
 import { fileTools } from './tools/files.js';
+import { Quiz } from './quiz.js';
+import { quizTools } from './tools/quiz.js';
 import { UserFiles } from './userfiles.js';
 import { browserTools } from './tools/browser.js';
 import { Acks } from './brain/acks.js';
@@ -96,6 +98,8 @@ async function main() {
   app.triggers = new Triggers(db); // phrases that set something off when said in a call
   app.registry.add(triggerTools(app));
   app.registry.add(fileTools(app));
+  app.quiz = new Quiz(app); // "quem disse isso?", from past calls
+  app.registry.add(quizTools(app));
   if (cfg.browser.enabled) {
     app.browser = new WebBrowser(); // Chrome itself only starts the first time he uses it
     app.registry.add(browserTools(app));

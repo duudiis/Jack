@@ -134,6 +134,7 @@ export const defaults = {
       'Your web browser (pages that need clicking, typing or a look)': ['browser_open', 'browser_act', 'browser_view', 'browser_close'],
       'Steam (profiles, libraries, achievements, friends, searching the store, linking accounts)': ['steam_profile', 'steam_games', 'steam_user_content', 'steam_achievements', 'steam_friends', 'steam_store_search', 'link_steam', 'unlink_account'],
       'The Discord server (people, roles, moderation, channels, older messages, polls, threads)': ['list_members', 'member_info', 'list_channels', 'search_messages', 'send_dm', 'edit_message', 'delete_message', 'create_poll', 'create_thread', 'set_nickname', 'move_member', 'disconnect_member', 'voice_mute', 'moderate_member', 'manage_roles', 'read_audit_log'],
+      'A quiz to host in the call, made of what people really said in past calls ("quem disse isso?")': ['quiz_start', 'quiz_play'],
       'Reminders tied to an event, trigger words (something that happens every time a phrase is said), and promises on file': ['remind_when', 'trigger_words', 'list_commitments', 'close_commitment'],
       'Your memory (how something changed over time, past calls, forgetting)': ['timeline', 'list_sessions', 'forget'],
       'Your own settings (voices, listening, language, chattiness, speech engine, model, status, style rules)': ['list_voices', 'set_listening', 'set_language_lock', 'set_chattiness', 'get_speech_settings', 'switch_speech_engine', 'switch_model', 'status', 'list_style_rules', 'remove_style_rule'],

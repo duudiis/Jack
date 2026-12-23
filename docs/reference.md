@@ -128,6 +128,13 @@ Defaults are in `src/config.js`. Put only what you want to change in `config.jso
   converted with ffmpeg and played as his own audio, cut to
   `sounds.maxSeconds` (12) at `sounds.volume` (0.6) of his voice volume, at most `sounds.perMinute`
   (8). Nothing is kept on disk. It also works when asked in a DM while he is in a call.
+- **Quote quiz:** "Jack, bora jogar quem disse isso" starts a quiz made of real lines from past calls
+  (`quiz_start`, `quiz_play`): who said it (1 point), how the sentence ended (2 points) and who says
+  a word the most (1 point). Everyone guesses once per question; ask for a hint, skip, the score, or
+  the all-time ranking. Preparing one takes about ten seconds and one request to the `consolidator`
+  model, which gets about a hundred candidate lines and is told to leave out private or cruel ones.
+  Lines are not asked twice, forgotten lines are never used, and "Jack, não usa minhas frases no
+  quiz" keeps yours out. The talking model only learns an answer when the question ends.
 - **Trigger words:** "Jack, toda vez que eu falar 'de volta pro futuro', toca o tema do filme" sets
   up a phrase that makes something happen whenever it is heard in the call (`trigger_words`). It
   can be tied to the person asking, to other people by name, or to anyone. What happens is a
