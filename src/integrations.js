@@ -12,6 +12,7 @@
 // finishes the job. Someone on another device gets a page that does not open: they copy its
 // address and send it to Jack in private, which does the same (see takeMessage).
 
+import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import http from 'node:http';
 import { cfg } from './config.js';
@@ -27,11 +28,12 @@ export class NotConnected extends Error {}
 export class Integrations {
   constructor(db, options = {}) {
     this.db = db;
-    this.options = { host: '127.0.0.1', port: 8989, redirectUri: '', ...cfg.integrations, ...options };
+    this.options = { host: '127.0.0.1', port: 8989, redirectUri: '', tunnel: '', tunnelBind: '127.0.0.1', ...cfg.integrations, ...options };
     this.services = new Map();
     this.pending = new Map(); // state -> the sign-in it belongs to
     this.refreshing = new Map(); // one refresh at a time per connection
     this.server = null;
+    this.tunnel = null; // the ssh process that brings visitors from a public server to the page here
     this.onChange = null; // (event) told when someone connects or disconnects
   }
 
@@ -113,6 +115,7 @@ export class Integrations {
 
   /** Listens only while somebody is signing in. */
   listen() {
+    this.openTunnel();
     if (this.server) return Promise.resolve();
     return new Promise((resolve) => {
       const server = http.createServer((req, res) => this.serve(req, res).catch((e) => (log.warn('sign-in page:', e.message), res.destroy())));
@@ -129,8 +132,48 @@ export class Integrations {
     });
   }
 
+  /**
+   * With `tunnel` set ("user@server"), this PC calls that server over ssh and asks it to pass its own
+   * local port on to the page here. Nothing on this PC is opened to the internet, and the line only
+   * exists while somebody is signing in. The server's web server sends the public address to that port.
+   */
+  openTunnel() {
+    clearTimeout(this.hangUp);
+    const { tunnel, tunnelBind, port } = this.options;
+    if (!tunnel || this.tunnel) return;
+    const ssh = spawn(
+      this.options.ssh || 'ssh',
+      ['-N', '-T', '-o', 'BatchMode=yes', '-o', 'ExitOnForwardFailure=yes', '-o', 'ServerAliveInterval=20', '-o', 'ConnectTimeout=15', '-R', `${tunnelBind}:${port}:127.0.0.1:${port}`, ...String(tunnel).trim().split(/\s+/)],
+      { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true },
+    );
+    this.tunnel = ssh;
+    let said = '';
+    ssh.stderr.on('data', (d) => (said = (said + d).slice(-300)));
+    const over = (why) => {
+      if (this.tunnel !== ssh) return; // hung up on purpose
+      this.tunnel = null;
+      log.warn(`the line to ${tunnel} dropped (${why}); the address can still be sent in private`);
+      if (this.pending.size) setTimeout(() => this.pending.size && this.openTunnel(), 10000).unref();
+    };
+    ssh.on('error', (e) => over(e.message));
+    ssh.on('exit', (code) => over(said.trim() || `ssh ended with ${code}`));
+    if (!this.cleanup) process.once('exit', (this.cleanup = () => this.closeTunnel()));
+  }
+
+  closeTunnel() {
+    const ssh = this.tunnel;
+    this.tunnel = null;
+    ssh?.kill();
+  }
+
   quiet() {
     for (const [state, p] of this.pending) if (p.expires < Date.now()) this.pending.delete(state);
+    if (!this.pending.size && this.tunnel) {
+      // the last page still has to get through before the line is cut
+      clearTimeout(this.hangUp);
+      this.hangUp = setTimeout(() => this.closeTunnel(), 60000);
+      this.hangUp.unref();
+    }
     if (this.pending.size || !this.server) return;
     clearInterval(this.sweeper);
     this.server.close();

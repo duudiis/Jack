@@ -127,7 +127,9 @@ export const defaults = {
   // which has to be listed in the Google OAuth client. Empty: this PC, at the port below (people on
   // other devices then send Jack the address they land on). With a public https address that leads
   // to this port, it finishes by itself for everyone: 'https://example.com/oauth/callback'.
-  integrations: { redirectUri: '', host: '127.0.0.1', port: 8989 },
+  // tunnel: 'user@server' if this PC cannot be reached from outside but you have a server that can: Jack
+  // calls it over ssh (with your key) while somebody is signing in. See docs/reference.md.
+  integrations: { redirectUri: '', tunnel: '', tunnelBind: '127.0.0.1', host: '127.0.0.1', port: 8989 },
 
   // Files Jack keeps for people for good (a picture of how they look, a logo, a work file): room per person.
   // Tools he rarely needs are kept out of every request (they are most of what a request costs) and

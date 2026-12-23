@@ -303,6 +303,32 @@ the page finishes by itself. Anywhere else the last page does not load: they cop
 paste it to Jack in private. To spare people that, give Jack a public https address that leads to
 port 8989 and set it as `integrations.redirectUri` (and in the Google client).
 
+If this PC cannot be reached from outside but you have a server that can, set `integrations.tunnel`
+to `user@server`. While somebody is signing in, Jack connects to it over ssh and the server's
+`127.0.0.1:8989` leads to the page here; nothing on this PC is opened. It needs a key ssh can use
+without asking for a password. On the server, send only the sign-in paths there, e.g. with nginx:
+
+```nginx
+server {
+    listen 80;
+    server_name jack.example.com;
+    location /oauth/ {
+        proxy_pass http://127.0.0.1:8989;
+        access_log off;  # the addresses carry one-time codes
+    }
+    location / { return 404; }
+}
+```
+
+```json
+"integrations": { "redirectUri": "https://jack.example.com/oauth/callback", "tunnel": "user@server" }
+```
+
+A web server that runs in Docker (Traefik, Coolify, Dokploy) cannot see the server's own `127.0.0.1`.
+There, set `integrations.tunnelBind` to the address containers use for the host (usually
+`172.17.0.1`, never a public one), allow it with `GatewayPorts clientspecified` in the server's sshd
+settings, and point the site at `http://172.17.0.1:8989`.
+
 **Who may do what** is checked in code, from who actually spoke:
 
 - Only the person who connected a home can use it or share it. The bot's owner gets no way around that.
