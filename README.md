@@ -65,6 +65,7 @@ looks one up:
   server themself.
 - **The web:** search, read pages, and a browser of his own for sites that need
   clicking through.
+- **Where is this picture from?** Reverse image search, down to the episode and minute of an anime.
 - **Files:** edit pictures, write and restyle Word, Excel, PowerPoint and PDF
   files, convert between formats, and generate images.
 - **Music:** plays through a separate music bot, looking in a catalogue and on

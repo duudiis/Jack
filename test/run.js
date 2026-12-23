@@ -749,6 +749,28 @@ await test('quote quiz: real lines, answers kept secret until the end, one guess
   assert.equal((await quiz.favourites({ guildId: 'g1', authors: quiz.authors('g1') })).some((w) => w.word === 'gurizada'), false);
 });
 
+// ------------------------------------------------------------------ reverse image search
+
+await test('reverse image search: reads the guess, trusts only close anime matches, links only for public pictures', async () => {
+  const { animeScene, byHand, guessFrom, nameOfPicture } = await import('../src/reverse.js');
+  assert.equal(guessFrom('https://www.bing.com/search?q=Mona%20Lisa&bcid=x'), 'Mona Lisa');
+  assert.equal(guessFrom('https://www.bing.com/images?FORM=SBIVSP'), null);
+  assert.equal(byHand('https://cdn.example/a.png?x=1&y=2')[0], 'Google Lens: https://lens.google.com/uploadbyurl?url=https%3A%2F%2Fcdn.example%2Fa.png%3Fx%3D1%26y%3D2');
+  assert.deepEqual(byHand(undefined), []); // a file on this PC has no address
+  const real = globalThis.fetch;
+  try {
+    const answer = (similarity) => async () => new Response(JSON.stringify({ result: [{ similarity, episode: 3, from: 272.4, anilist: { title: { english: 'Rabbit Cafe', romaji: 'Rabbit Cafe' } } }] }), { status: 200 });
+    globalThis.fetch = answer(0.97);
+    assert.deepEqual(await animeScene({ mediaType: 'image/png', data: 'AAAA' }), { title: 'Rabbit Cafe', episode: 3, at: '4:32', sure: 97 });
+    globalThis.fetch = answer(0.7);
+    assert.equal(await animeScene({ mediaType: 'image/png', data: 'AAAA' }), null);
+    globalThis.fetch = async () => new Response('', { status: 503 });
+    await assert.rejects(nameOfPicture({ mediaType: 'image/png', data: 'AAAA' }), /503/);
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
 console.log(`\n${passed} passed, ${failures.length} failed`);
 if (failures.length) {
   console.log(failures.map((f) => ` - ${f}`).join('\n'));

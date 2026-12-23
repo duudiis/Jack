@@ -76,6 +76,11 @@ Defaults are in `src/config.js`. Put only what you want to change in `config.jso
   the call's own conversation and is answered in writing from there, so he knows what is going on
   in the call when he writes, and knows in the call what was written to him (links and pictures
   included). Private messages from the last day are also in each new call's briefing.
+- **Where is this picture from?** `reverse_image_search` looks up any picture he can see (in the chat,
+  a profile picture, a link): a guess from Bing's visual search, pages about it, and look-alikes he
+  compares with the original. Anime frames go to trace.moe, which gives the show, episode and minute.
+  No key needed; the picture is sent to those services. For exact copies he can hand over Google
+  Lens, TinEye and Yandex links to open yourself.
 - **Files:** `search_images` finds pictures on the web; `edit_image` crops, draws, writes, highlights,
   blurs, removes backgrounds and makes memes, and works on animated GIFs frame by frame (plus speed,
   reverse, trim, drop frames, take a still); `read_file` reads PDF, Word, Excel, PowerPoint and text
