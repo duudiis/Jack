@@ -365,6 +365,7 @@ class Reply {
     const said = [];
     let index = 0;
     let talker = null;
+    let afterSound = false;
     // give up the floor: playback stops and the rest is kept as unsaid
     this.yieldTo = (userId) => {
       if (talker) return;
@@ -376,8 +377,20 @@ class Reply {
     const onTalking = ({ userId, voicedMs }) => {
       if (this.acking) return; // the "heard you" sound is not him talking: nothing to interrupt
       if (!this.s.io.speaking || talker) return;
+      if (!this.playingSince) return; // what is playing is not this reply's: not its to stop
       const b = cfg.behavior;
       if (voicedMs < b.bargeInMs) return;
+      if (this.playingSound) {
+        // A sound effect is not him talking: people talk and laugh over it, and it plays to the end.
+        // It is noted who spoke, so that his name or a "para" from them still stops it (overlapHeard).
+        if (!this.overlap) {
+          this.overlap = { userId, holding: true };
+          this.overlapTimer = setTimeout(() => {
+            if (this.overlap?.holding) this.overlap = null;
+          }, 6000);
+        }
+        return;
+      }
       if (!this.overlap && this.holdsFloor()) {
         // he is about to finish: he says his last words through this one
         this.overlap = { userId, holding: true };
@@ -427,18 +440,26 @@ class Reply {
           this.cursor = index;
           continue;
         }
-        if (!r.startedAt) {
-          // never start over someone who is mid-sentence
+        const isSound = Boolean(item.sound) && item.sound !== 'pause';
+        if (!isSound && (!r.startedAt || afterSound)) {
+          // never start talking over someone who is mid-sentence (a sound effect does not wait: it is not talk)
           if (!(await this.waitForFloor())) {
             r.held = !this.cancelled;
             break;
           }
-          r.startedAt = r.firstAudioAt = Date.now();
         }
+        if (!r.startedAt) r.startedAt = r.firstAudioAt = Date.now();
         this.cursor = index;
+        this.playingSound = isSound;
         this.playingSince = Date.now();
         const played = await this.s.io.playStream(item.feed);
         this.playingSince = 0;
+        this.playingSound = false;
+        afterSound = isSound; // people may have talked over the sound: his next words wait for them
+        if (isSound) {
+          clearTimeout(this.overlapTimer);
+          this.overlap = null;
+        }
         this.idleSince = Date.now();
         this.cursor = index + 1;
         if (this.cancelled) break;

@@ -104,7 +104,7 @@ export function soundTools(app) {
   async function playInCall(session, pcm, label) {
     const reply = session.turn?.reply;
     if (reply && !reply.closed && !reply.ended) return reply.pushSound(pcm, label) ? 'queued' : 'dropped';
-    const own = session.speaker.begin({});
+    const own = session.speaker.begin({ nameRe: session.nameRe });
     own.pushSound(pcm, label);
     own.end();
     const out = await own.done();
