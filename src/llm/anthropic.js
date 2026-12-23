@@ -182,8 +182,9 @@ export class AnthropicProvider {
         json = '';
         handed = false;
         if (tool) req.onToolStart?.(tool);
-      } else if (tool && !handed && ev.type === 'content_block_delta' && ev.delta?.type === 'input_json_delta') {
-        json += ev.delta.partial_json || '';
+      } else if (tool && ev.type === 'content_block_delta' && ev.delta?.type === 'input_json_delta') {
+        json += ev.delta.partial_json || ''; // all of it, also after the line was handed over: it is checked at the end
+        if (handed) return;
         const m = json.match(/"say"\s*:\s*"((?:[^"\\]|\\.)*)"/);
         if (m) {
           handed = true;

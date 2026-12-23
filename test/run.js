@@ -788,6 +788,27 @@ await test('a tool call with invalid JSON is not run and goes back to the model,
   }
 });
 
+await test('good tool calls run whole: with a say line first, and long ones without', async () => {
+  const { AnthropicProvider } = await import('../src/llm/anthropic.js');
+  const { default: Anthropic } = await import('@anthropic-ai/sdk');
+  for (const want of [{ say: 'Pera, vou ver.', game: 'ASTRONEER: "Megatech"', n: 3 }, { say: '', query: 'Astroneer DLC' }, { body: 'x "y" '.repeat(300), end: true }, {}]) {
+    const events = [
+      { type: 'message_start', message: { id: 'm', type: 'message', role: 'assistant', model: 'claude-opus-5-6', content: [], stop_reason: null, usage: { input_tokens: 5, output_tokens: 1 } } },
+      { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 't', name: 'look', input: {} } },
+      ...(JSON.stringify(want).match(/[\s\S]{1,7}/g) || []).map((part) => ({ type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: part } })),
+      { type: 'content_block_stop', index: 0 },
+      { type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: { output_tokens: 9 } },
+      { type: 'message_stop' },
+    ];
+    const provider = new AnthropicProvider({ refusalFallback: false });
+    provider.client = new Anthropic({ apiKey: 'test', maxRetries: 0, fetch: async () => new Response(events.map((e) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join(''), { headers: { 'content-type': 'text/event-stream' } }) });
+    const said = [];
+    const res = await provider.chat({ model: 'claude-opus-5-6', conversation: [{ role: 'user', text: 'oi' }], onToolSay: (_t, line) => said.push(line) });
+    assert.deepEqual(res.toolCalls, [{ id: 't', name: 'look', input: want }]);
+    assert.deepEqual(said, 'say' in want ? [want.say] : []); // spoken once
+  }
+});
+
 // ------------------------------------------------------------------ reverse image search
 
 await test('reverse image search: reads the guess, trusts only close anime matches, links only for public pictures', async () => {
