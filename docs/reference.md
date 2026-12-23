@@ -289,7 +289,9 @@ Google Home", "bota meu ar em 23", "apaga as luzes do quarto", "deixa a Bia mexe
    External. While it is in testing, only the Google accounts listed under Audience > Test users can
    connect (up to 100), and Google ends each connection after 7 days.
 3. In [Clients](https://console.cloud.google.com/auth/clients), create a **Web application** client
-   with `http://127.0.0.1:8989/oauth/callback` as an authorized redirect URI.
+   with `http://127.0.0.1:8989/oauth/callback` as an authorized redirect URI. Tick "Use this client
+   for an AI-powered agent": Google reportedly turns unmarked clients away from its Workspace MCP
+   servers, and the Home API is reached through one too.
 4. Put its id and secret in `.env` as `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, and restart.
 
 Google's documentation asks for a Google Home Premium Advanced subscription for this access. An
