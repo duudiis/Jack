@@ -11,6 +11,7 @@ import { logger, truncate } from './util.js';
 
 const log = logger('quiz');
 const KEEP_USED = 1500;
+const KEEP_WORDS = 400;
 const POINTS = { who: 1, finish: 2, most: 1 };
 
 export const flat = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
@@ -173,11 +174,14 @@ export class Quiz {
       }
       await new Promise((r) => setImmediate(r)); // the call's audio goes first
     }
-    return [...counts]
+    const used = new Set((this.db.setting('quiz.usedWords', []) || []).map(flat));
+    const good = [...counts]
       .map(([word, by]) => ({ word, by: [...by].sort((a, b) => b[1] - a[1]), total: [...by.values()].reduce((a, b) => a + b, 0) }))
       .filter((w) => w.total >= 12 && w.by.length >= 3 && w.by[0][1] >= w.by[1][1] * 1.4 && w.by[0][1] - w.by[1][1] >= 4)
       .sort((a, b) => (b.by[0][1] / b.by[1][1]) * Math.log(b.total) - (a.by[0][1] / a.by[1][1]) * Math.log(a.total))
-      .slice(0, max);
+      .filter((w) => !used.has(flat(w.word)));
+    // the most telling ones, but not always the same: a different handful of them each game
+    return shuffle(good.slice(0, max * 3)).slice(0, max);
   }
 
   /** The questions of a game, best mix first. */
@@ -262,9 +266,10 @@ export class Quiz {
     return this.game?.questions[this.game.at] || null;
   }
 
-  /** A quote is not asked again in another game. */
+  /** What was asked, a quote or a word, is not asked again in another game. */
   asked() {
-    const id = this.question()?.id;
+    const { id, word } = this.question() || {};
+    if (word) this.db.setSetting('quiz.usedWords', [...(this.db.setting('quiz.usedWords', []) || []), word].slice(-KEEP_WORDS));
     if (id) this.db.setSetting('quiz.used', [...(this.db.setting('quiz.used', []) || []), id].slice(-KEEP_USED));
   }
 

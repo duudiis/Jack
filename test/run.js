@@ -742,8 +742,11 @@ await test('quote quiz: real lines, answers kept secret until the end, one guess
   assert.ok(new Set(qdb.setting('quiz.used')).size >= 4); // asked lines do not come back
 
   // who says a word the most is counted, not guessed
+  qdb.setSetting("quiz.usedWords", []); // the only word there is may have come up above
   await qreg.run({ id: 't', name: 'quiz_start', input: { say: '', rounds: 3, kinds: ['most'] } }, { ...ctxOf(RAFA, 'Rafa'), session });
   assert.match(await play({ guesses: [{ player: 'Pedro', answer: 'leo' }] }), /Pedro is RIGHT\. It is Leo: Leo 30/);
+  // ...and a word already asked does not come back in the next game
+  assert.equal((await quiz.favourites({ guildId: 'g1', authors: quiz.authors('g1') })).some((w) => w.word === 'gurizada'), false);
 });
 
 console.log(`\n${passed} passed, ${failures.length} failed`);
