@@ -123,6 +123,12 @@ export const defaults = {
   // Steam: the country whose store prices are shown.
   steam: { country: 'BR' },
 
+  // Accounts people connect themselves (Google Home). After signing in they are sent to redirectUri,
+  // which has to be listed in the Google OAuth client. Empty: this PC, at the port below (people on
+  // other devices then send Jack the address they land on). With a public https address that leads
+  // to this port, it finishes by itself for everyone: 'https://example.com/oauth/callback'.
+  integrations: { redirectUri: '', host: '127.0.0.1', port: 8989 },
+
   // Files Jack keeps for people for good (a picture of how they look, a logo, a work file): room per person.
   // Tools he rarely needs are kept out of every request (they are most of what a request costs) and
   // brought into reach the moment he wants one, with his own find_tools tool (the same on every model). The groups are listed in his
@@ -134,6 +140,7 @@ export const defaults = {
       'Your web browser (pages that need clicking, typing or a look)': ['browser_open', 'browser_act', 'browser_view', 'browser_close'],
       'Steam (profiles, libraries, achievements, friends, searching the store, linking accounts)': ['steam_profile', 'steam_games', 'steam_user_content', 'steam_achievements', 'steam_friends', 'steam_store_search', 'link_steam', 'unlink_account'],
       'The Discord server (people, roles, moderation, channels, older messages, polls, threads)': ['list_members', 'member_info', 'list_channels', 'search_messages', 'send_dm', 'edit_message', 'delete_message', 'create_poll', 'create_thread', 'set_nickname', 'move_member', 'disconnect_member', 'voice_mute', 'moderate_member', 'manage_roles', 'read_audit_log'],
+      'People\'s own accounts (connecting or disconnecting their Google Home, letting others use it)': ['connect_account', 'share_home'],
       'Reminders tied to an event, trigger words (something that happens every time a phrase is said), and promises on file': ['remind_when', 'trigger_words', 'list_commitments', 'close_commitment'],
       'Your memory (how something changed over time, past calls, forgetting)': ['timeline', 'list_sessions', 'forget'],
       'Your own settings (voices, listening, language, chattiness, speech engine, model, status, style rules)': ['list_voices', 'set_listening', 'set_language_lock', 'set_chattiness', 'get_speech_settings', 'switch_speech_engine', 'switch_model', 'status', 'list_style_rules', 'remove_style_rule'],

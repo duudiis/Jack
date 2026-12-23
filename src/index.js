@@ -30,6 +30,10 @@ import { soundTools } from './tools/sounds.js';
 import { Triggers } from './triggers.js';
 import { triggerTools } from './tools/triggers.js';
 import { fileTools } from './tools/files.js';
+import { Integrations } from './integrations.js';
+import { GoogleHome } from './googlehome.js';
+import { Homes } from './home.js';
+import { homeTools } from './tools/home.js';
 import { UserFiles } from './userfiles.js';
 import { browserTools } from './tools/browser.js';
 import { Acks } from './brain/acks.js';
@@ -96,12 +100,21 @@ async function main() {
   app.triggers = new Triggers(db); // phrases that set something off when said in a call
   app.registry.add(triggerTools(app));
   app.registry.add(fileTools(app));
+  // accounts people connect themselves, with a sign-in of their own
+  app.integrations = new Integrations(db).add(new GoogleHome());
+  app.homes = new Homes(db, app.integrations);
+  app.integrations.onChange = ({ type, userId, name, service }) => {
+    app.homes.forget(userId);
+    if (type === 'disconnected') app.homes.revokeAll(userId); // what they had shared ends with it
+    else app.session?.addLine({ kind: 'event', text: `${name} just connected their ${service.name} to you. It works from now on.` });
+  };
+  app.registry.add(homeTools(app));
   if (cfg.browser.enabled) {
     app.browser = new WebBrowser(); // Chrome itself only starts the first time he uses it
     app.registry.add(browserTools(app));
   }
 
-  if (cfg.tools?.lookup) app.registry.hide(cfg.tools.hidden); // rarely used tools are looked up on demand
+  if (cfg.tools?.lookup) app.registry.hide({ ...cfg.tools.hidden, ...(app.homes.service.ready ? {} : { 'Google Home (not set up on this bot yet)': ['home_devices', 'home_control'] }) }); // rarely used tools are looked up on demand
   log.info(`${cfg.name} starting: ${app.registry.defs().length} tools (${app.registry.defs().filter((t) => t.defer).length} of them looked up on demand), memory has ${JSON.stringify(memory.stats())}`);
   closeStaleSessions(memory);
 

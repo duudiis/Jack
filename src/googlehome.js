@@ -10,6 +10,7 @@ export const SCOPE = 'https://www.googleapis.com/auth/home.platform.v2';
 const URLS = {
   auth: 'https://accounts.google.com/o/oauth2/v2/auth',
   token: 'https://oauth2.googleapis.com/token',
+  revoke: 'https://oauth2.googleapis.com/revoke',
   home: 'https://home.googleapis.com/mcp',
 };
 
@@ -25,6 +26,10 @@ export class HomeError extends Error {
 }
 
 export class GoogleHome {
+  id = 'google_home';
+  name = 'Google Home';
+  setup = 'It needs GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in .env (see docs/reference.md).';
+
   constructor({ clientId = process.env.GOOGLE_CLIENT_ID, clientSecret = process.env.GOOGLE_CLIENT_SECRET, urls = {}, fetcher = fetch } = {}) {
     this.clientId = clientId || '';
     this.clientSecret = clientSecret || '';
@@ -69,6 +74,17 @@ export class GoogleHome {
     return this.tokens({ grant_type: 'refresh_token', refresh_token: refreshToken });
   }
 
+  /** Tells Google to forget the permission: every token of this sign-in stops working. */
+  async revoke(token) {
+    const r = await this.fetch(this.urls.revoke, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ token }), signal: AbortSignal.timeout(15000) });
+    if (!r.ok) throw new HomeError(`Google answered ${r.status}`, { status: r.status });
+  }
+
+  /** Does the Home API answer for this account? Throws Google's reason when it does not. */
+  async check(accessToken) {
+    if (!(await this.homes(accessToken)).length) throw new HomeError('this Google account has no home in the Google Home app');
+  }
+
   async tokens(body) {
     const r = await this.fetch(this.urls.token, {
       method: 'POST',
@@ -108,13 +124,15 @@ export class GoogleHome {
     return this.call(token, 'list_homes').then((d) => d.structures || []);
   }
 
-  /** Every device, room and scene the person can reach, page by page. */
+  /** Every device, room and scene the person can reach, page by page. With view VIEW_FULL, `metadata` says what each can do. */
   async resources(token, args = {}) {
     const out = [];
+    out.metadata = [];
     let pageToken;
     for (let page = 0; page < 20; page++) {
       const d = await this.call(token, 'list_home_resources', { ...args, ...(pageToken ? { pageToken } : {}) });
       out.push(...(d.resources || []));
+      out.metadata.push(...(d.resourceMetadata || []));
       pageToken = d.nextPageToken;
       if (!pageToken) break;
     }
@@ -123,6 +141,11 @@ export class GoogleHome {
 
   states(token, args = {}) {
     return this.call(token, 'list_home_states', args).then((d) => d.states || []);
+  }
+
+  /** Runs commands: [{id, type, command, parameters}]. Answers per device: [{id, response} or {id, error}]. */
+  run(token, homeActionRequests) {
+    return this.call(token, 'run_home_actions', { homeActionRequests }).then((d) => d.homeActionResponses || []);
   }
 }
 

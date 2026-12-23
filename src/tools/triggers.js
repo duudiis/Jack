@@ -118,7 +118,7 @@ export function triggerTools(app) {
             const name = String(tool ?? old?.tool ?? '').trim();
             const target = app.registry?.get(name);
             if (!target) return `There is no tool called "${name}". Give the exact name of one of your tools.`;
-            if (name === 'trigger_words' || name === 'find_tools') return 'That tool cannot be run by a trigger.';
+            if (['trigger_words', 'find_tools', 'connect_account', 'share_home'].includes(name)) return 'That tool cannot be run by a trigger.';
             if (target.tier === 'owner' && ctx.requester !== ctx.ownerId) return `Only ${ctx.ownerName || 'the owner'} can set a trigger that runs ${name}.`;
             const args = input_json === undefined ? old?.input : parseJson(input_json, null);
             if (!args || typeof args !== 'object' || Array.isArray(args)) return `"input_json" has to be the input of ${name} as a JSON object, e.g. {"query":"..."}.`;
@@ -132,6 +132,12 @@ export function triggerTools(app) {
             patch.text = line.slice(0, kind === 'say' ? 300 : 500);
           }
         }
+
+        // A trigger acts with the permissions of whoever is behind it, so one that somebody else changes
+        // becomes theirs: nobody can turn another person's trigger into something done in that person's name.
+        const hands = [...(ctx.alsoAsked || [])].map(String).filter((id) => id !== String(ctx.requester));
+        if (hands.length) patch.with = hands;
+        if (!adding && String(old.by || '') !== String(ctx.requester || '')) Object.assign(patch, { by: ctx.requester || null, byName: ctx.requesterName || null, with: hands });
 
         if (adding && triggers.on(guildId).length >= 40) return 'There are already 40 trigger words here. Remove one first.';
         const made = adding ? triggers.add({ guildId: guildId ? String(guildId) : null, by: ctx.requester || null, byName: ctx.requesterName || null, ...patch }) : triggers.change(old.id, patch);
