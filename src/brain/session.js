@@ -38,7 +38,7 @@ const STILL = {
 const busyWith = (name) =>
   /^music_/.test(name) ? 'music'
     : /^(web_search|read_webpage|browser_|search_images|reverse_image|steam_|game_night)/.test(name) ? 'web'
-      : /^(search_memory|read_transcript|get_page|timeline|list_sessions|deep_recall)/.test(name) ? 'memory'
+      : /^(search_memory|read_transcript|get_page|timeline|list_sessions|deep_recall|run_script)/.test(name) ? 'memory'
         : /^(edit_image|edit_document|convert_file|read_file|view_image|kith_view|generate_image)/.test(name) ? 'file' : 'any';
 const pick = (list) => list[Math.floor(Math.random() * list.length)];
 // "you" in the singular, as a word of its own ("vocês" is the whole group, not the bot)

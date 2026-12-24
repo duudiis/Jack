@@ -207,6 +207,12 @@ Defaults are in `src/config.js`. Put only what you want to change in `config.jso
   private conversation from that point to the end, continuing with `after_message_id` when it does
   not fit in one answer; `find_mentions` lists every line that mentions a person or a word in a
   stretch of time (all of them, where `search_memory` gives the best few).
+- **Counting and statistics:** `run_script` runs a little JavaScript he writes himself over every
+  line, call, event, topic and fact in his memory: rankings, rates, averages, trends. Scripts are
+  not trusted, since anyone in the call can ask for one: they run in QuickJS compiled to WebAssembly
+  (`src/scripts/`), on a thread of their own, with no files, network, modules or keys, on a copy of
+  the records that leaves out private messages and anything he was told to forget, and they are
+  stopped after 12 seconds.
 - **Message ids:** every written message he sees ends with its id, `(msg 123...)`, and a private
   message's with its channel too, `(msg <channel>/<message>)`. That is what reacting, replying,
   editing and deleting take, so they work in private conversations as well. `dm:<name>` as a

@@ -48,8 +48,10 @@ voice, so you know you were heard before the answer is ready.
 **Memory.** Every line of every call is kept in a SQLite file. After a call it
 is turned into summaries, facts, pages about people and running topics, the
 group's slang, and promises people made. He searches all of it while talking,
-so "what did we decide about the trip?" has an answer weeks later. Anything can
-be corrected or forgotten by asking.
+so "what did we decide about the trip?" has an answer weeks later. For "who
+swears the most, per hundred lines?" he writes a small script and counts, in a
+sandbox with no files or network. Anything can be corrected or forgotten by
+asking.
 
 **A voice of his own.** XTTS-v2 on the GPU by default, with Kokoro, Qwen3-TTS,
 ElevenLabs and OpenAI as other engines behind the same interface. He can read a
@@ -129,6 +131,7 @@ for each role is a line in the config.
 | [`src/brain/`](src/brain) | The session: turn-taking, the tool loop, speaking, prompts, the heard-you sounds |
 | [`src/llm/`](src/llm) | Model adapters (Claude, OpenAI) behind one neutral conversation format |
 | [`src/memory/`](src/memory) | The archive, search, and the job that turns finished calls into memory |
+| [`src/scripts/`](src/scripts) | The sandbox for the little scripts he writes to count things in his memory |
 | [`src/tools/`](src/tools) | Everything he can do, one file per area, and the registry that hides and finds tools |
 | [`src/discord/`](src/discord) | The bot: voice receive and playback, messages, presence |
 | [`speech/`](speech) | The speech service: Whisper, voice activity, the voice engines, embeddings |

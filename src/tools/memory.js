@@ -1,6 +1,8 @@
 // Memory tools: search, pages, transcripts, timelines, remembering, forgetting, correcting.
 
+import { cfg } from '../config.js';
 import { deepRecall } from '../memory/recall.js';
+import { runScript } from '../scripts/run.js';
 import { dateTime, dayStamp, truncate } from '../util.js';
 import { A, B, findUser, input, N, S } from './registry.js';
 
@@ -68,7 +70,7 @@ export function recallTools(app) {
       narrate: true,
       maxChars: 22000,
       description:
-        'Every line that mentions a person or a word in a stretch of time, in order, with who said it and when: for "o que falaram de mim hoje?", "quem falou do Rafa?", "quantas vezes falaram de X?". It goes through all the lines (search_memory only returns the best few matches). The person\'s known names are looked for automatically; add in "also" every other way they are called or that speech recognition may write it (nicknames, short forms: "Paulão", "Paulao", "Paulo"). Without a time it covers today.',
+        'Every line that mentions a person or a word in a stretch of time, in order, with who said it and when: for "o que falaram de mim hoje?", "quem falou do Rafa?". To count or rank, use run_script. It goes through all the lines (search_memory only returns the best few matches). The person\'s known names are looked for automatically; add in "also" every other way they are called or that speech recognition may write it (nicknames, short forms: "Paulão", "Paulao", "Paulo"). Without a time it covers today.',
       schema: input(
         {
           of: S('the person (name or id) or the word'),
@@ -114,6 +116,28 @@ export function recallTools(app) {
         const who = Object.entries(by).sort((x, y) => y[1] - x[1]).map(([n, c]) => `${n} ${c}`).join(', ');
         const more = lines.length < rows.length ? `\n(${rows.length - lines.length} more after these: narrow the time with from_time "${dateTime(rows[lines.length].ts).slice(-5)}".)` : '';
         return `${rows.length} line${rows.length > 1 ? 's' : ''} mention ${terms.map((t) => `"${t}"`).join(' / ')} (${who}). read_transcript around_line shows the talk around one.\n${lines.join('\n')}${more}`;
+      },
+    },
+    {
+      name: 'run_script',
+      narrate: true,
+      maxChars: 9000,
+      description: [
+        'Write and run a little JavaScript over everything you remember, for anything to count, rank, compare, average or work out: "qual palavra eu mais falo?", "quem mais xinga, proporcionalmente?", "que horas a gente mais entra na call?", a trend over the weeks, or plain maths. One script goes through every line at once: use it instead of many searches.',
+        'Ready as globals:',
+        '- lines: every line people said. {id, date "YYYY-MM-DD", time "HH:MM", hour, weekday (0 Sunday), ts (ms), who, kind "voice"|"text", text, seconds (how long they spoke), call, channel, with [names in the call then]}. mine: the same for your own lines.',
+        '- calls {id, date, time, hour, weekday, minutes, title, summary, people [names]}; topics (stretches of a call) {call, date, time, minutes, title, summary, tags}; events {text, who, date, time, with}: "X joined the call", "X left the call", "X started playing Y"; facts {about, text, category, date}; people {name, aliases, first_seen, last_seen}; now {date, time, hour, weekday, ts}.',
+        '- person("nickname") gives the name used in who, with and people. words(text) gives lowercase words, accents kept. has(text, "a", "b") and times(text, "a", "b"): whether, and how often, any of those words or phrases occurs, whole words, accents ignored. COMMON: a Set of filler words (articles, pronouns...) to leave out of "most said words".',
+        '- count(list, fieldOrFunction) gives [[key, n], ...], most first (a function may return several keys); group(list, fieldOrFunction) gives {key: [items]}; sum, mean, median, stdev(list, fieldOrFunction); round(n, digits); linreg(xs, ys) gives {slope, intercept, r2}.',
+        'print(...) what you need, or end with an expression. Print the result, not the raw lines. No files, internet, imports or await. It stops after 12 seconds.',
+        'When comparing people use a rate (per 100 lines, per 1000 words), because some are in far more calls than others, and leave out those with too few lines to mean anything.',
+        'Example: const by = group(lines, "who"); for (const [w, l] of Object.entries(by)) if (l.length > 300) print(w, l.length, round(100 * l.filter(x => has(x.text, "porra")).length / l.length, 2));',
+      ].join('\n'),
+      schema: input({ code: S('the script') }, ['code']),
+      run: async ({ code }) => {
+        const res = await runScript({ dbFile: memory.db.file, code, botName: cfg.name });
+        if (!res.ok) throw new Error(`the script ${/^took|^the script/.test(res.error) ? res.error.replace(/^the script /, '') : `stopped with ${res.error}`}. Fix it and run it again.${res.output ? `\nPrinted before that:\n${truncate(res.output, 2000)}` : ''}`);
+        return res.output || 'The script ran but printed nothing. Use print(...) or end with an expression.';
       },
     },
     {

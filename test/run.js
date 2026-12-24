@@ -4,10 +4,14 @@
 // consolidation pipeline (with a scripted stand-in model).
 
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 process.env.BOT_QUIET = '1';
 
 const { SentenceSplitter, plain } = await import('../src/brain/speaker.js');
 const { openDatabase, ftsQuery } = await import('../src/memory/db.js');
+const { runScript } = await import('../src/scripts/run.js');
 const { Memory } = await import('../src/memory/store.js');
 const { ToolRegistry, validate, input, S } = await import('../src/tools/registry.js');
 const { parseWhen, Timers, timerTools } = await import('../src/tools/timers.js');
@@ -829,6 +833,24 @@ await test('reverse image search: reads the guess, trusts only close anime match
   } finally {
     globalThis.fetch = real;
   }
+});
+
+await test('scripts count over memory, without private or forgotten lines, and cannot reach out', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jack-script-'));
+  const sdb = openDatabase(path.join(dir, 'm.db'));
+  const add = (user, text, extra = {}) => sdb.run('INSERT INTO utterances (session_id, ts, kind, user_id, name, guild_id, channel_name, text, redacted) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', 's', Date.now(), extra.kind || 'voice', user, user, 'g', extra.channel || 'call', text, extra.redacted || 0);
+  for (const [id, name] of [['1', 'rafa'], ['2', 'bia']]) sdb.run('INSERT INTO people (user_id, name, names) VALUES (?, ?, ?)', id, name, JSON.stringify([name, `${name}zinho`]));
+  add('1', 'Não, NAO e não'), add('1', 'ok'), add('2', 'não sei'), add('2', 'nãozinho');
+  add('2', 'não, segredo', { kind: 'text', channel: 'DM' }), add('2', 'não, esquece', { redacted: 1 });
+  const go = (code, more) => runScript({ dbFile: sdb.file, code, ...more });
+  assert.equal((await go('print(lines.length, sum(lines, l => times(l.text, "nao")), person("Rafazinho")); print(count(lines, "who"))')).output, '4 4 rafa\n[["rafa",2],["bia",2]]');
+  assert.equal((await go('const count = 2;\nreturn count + 1')).output, '3', 'a return, and a name that is also a helper');
+  assert.equal((await go('[typeof process, typeof require, typeof fetch, typeof Function("return this")().process].join()')).output, 'undefined,undefined,undefined,undefined');
+  const bad = await go('print("oi");\nnope()');
+  assert.ok(!bad.ok && /nope.*line 2/.test(bad.error) && bad.output === 'oi');
+  assert.match((await go('while (true) {}', { timeoutMs: 300 })).error, /stopped/);
+  sdb.close();
+  fs.rmSync(dir, { recursive: true, force: true });
 });
 
 console.log(`\n${passed} passed, ${failures.length} failed`);

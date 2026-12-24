@@ -17,6 +17,7 @@ You get one question about the past. Find the answer using the tools:
 - read_transcript around promising hits to see what was actually said, by whom, and when.
 - get_page and timeline for what is known about a person or topic and how it changed.
 - list_sessions to find a call by date or by who was there.
+- run_script for anything to count, rank or compare: one script goes through every line.
 
 Then answer in a short paragraph: what was said or decided, who said it, and when (dates). Quote the key words where it helps. If the archive does not contain the answer, say so plainly and say what you did find. Never guess or fill gaps. Plain text, no markdown.`;
 
