@@ -903,6 +903,74 @@ await test('scripts count over memory, without private or forgotten lines, and c
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+console.log('\ntranscripts');
+await test('transcript search ranks, narrows, forgives spelling, forgets, and keeps private messages out', async () => {
+  const mem = new Memory(openDatabase(':memory:'));
+  const sid = mem.startSession({ guildId: 'g', channelId: 'vc', channelName: 'Geral', ts: 1000 });
+  const say = (i, who, text, extra = {}) => mem.add({ sessionId: sid, ts: 1000 + i * 5000, kind: 'voice', guildId: 'g', channelId: 'vc', channelName: 'Geral', userId: who, name: who, text, ...extra });
+  const a = say(1, 'Rafa', 'meu PC novo chegou ontem');
+  const b = say(2, 'Bia', 'o meu computador vive travando no jogo, que raiva');
+  say(3, 'Rafa', 'reinicia ele, sempre funciona');
+  for (let i = 4; i < 40; i++) say(i, 'Leo', `conversa qualquer sobre o pc numero ${i}`);
+  const c = say(41, 'Rafa', 'bora jogar Krillion depois');
+  const dm = mem.add({ sessionId: sid, ts: 900000, kind: 'text', guildId: 'g', channelId: 'd1', channelName: 'DM', userId: 'Rafa', name: 'Rafa', text: 'segredo: o jogo vive travando' });
+  const hit = async (o) => (await mem.searchTranscripts({ context: 0, ...o })).passages.map((p) => [...p.hits]).flat();
+  assert.equal((await hit({ query: 'pc travando' }))[0], b); // the rare word outweighs the common one
+  assert.ok(!(await hit({ query: 'travando segredo' })).includes(dm));
+  assert.deepEqual(await hit({ query: '"pc novo"' }), [a]);
+  assert.deepEqual(await hit({ query: 'krilion' }), [c]); // misspelt, still found
+  assert.ok((await hit({ query: 'pc', speaker: 'Leo' })).every((id) => id !== a));
+  assert.equal((await hit({ query: 'jogar', sort: 'newest' }))[0], c);
+  // reading on from where it stopped
+  const first = mem.readTranscript({ sessionId: sid, limit: 10 });
+  const next = mem.readTranscript({ afterId: first.at(-1).id, limit: 100 });
+  assert.equal(first.length + next.length, 40);
+  assert.ok(!next.some((l) => l.id === dm));
+  assert.equal(mem.readTranscript({ beforeId: next[0].id, limit: 1 })[0].id, first.at(-1).id);
+  // what is forgotten leaves the search index too
+  const seg = Number(mem.db.run('INSERT INTO segments (session_id, start_ts, end_ts, first_utt, last_utt, title, summary) VALUES (?, ?, ?, ?, ?, ?, ?)', sid, 1000, 300000, a, c, 'PC', 'talk about computers').lastInsertRowid);
+  mem.db.run('UPDATE utterances SET segment_id = ? WHERE session_id = ?', seg, sid);
+  mem.indexSegment(seg);
+  const quoted = (text) => mem.db.get('SELECT count(*) n FROM chunks WHERE instr(text, ?) > 0', text).n;
+  assert.equal(quoted('vive travando no jogo'), 2);
+  assert.equal(quoted('segredo'), 0);
+  mem.redactUtterances([b]);
+  assert.equal(quoted('vive travando no jogo'), 0);
+  assert.ok(quoted('Krillion') > 0);
+});
+
+console.log('\nserver tools');
+await test('roles are moved in order, never past his own role or without the power', async () => {
+  const { moveInOrder, serverTools } = await import('../src/tools/server.js');
+  const ids = (x) => (typeof x === 'string' ? x : x.map((r) => r.id).join(''));
+  const list = [...'JABCD'].map((id) => ({ id })); // J is his own role, highest first
+  assert.equal(ids(moveInOrder(list, 'C', 'top', { floor: 1 })), 'JCABD');
+  assert.equal(ids(moveInOrder(list, 'A', 'below', { otherId: 'C', floor: 1 })), 'JBCAD');
+  assert.equal(ids(moveInOrder(list, 'D', 'above', { otherId: 'B', floor: 1 })), 'JADBC');
+  assert.equal(ids(moveInOrder(list, 'D', 'up', { steps: 2, floor: 1 })), 'JADBC');
+  assert.equal(ids(moveInOrder(list, 'A', 'bottom', { floor: 1 })), 'JBCDA');
+  assert.match(moveInOrder(list, 'B', 'above', { otherId: 'J', floor: 1 }), /above my own role/);
+  assert.match(moveInOrder(list, 'J', 'bottom', { floor: 1 }), /at or above my own role/);
+  assert.match(moveInOrder(list, 'A', 'top', { floor: 1 }), /already there/);
+
+  // the whole tool, on a made-up server: positions sent to Discord count from the bottom
+  const role = (id, name, position) => ({ id, name, position, rawPosition: position, editable: position < 4, managed: false, members: new Map(), permissions: { any: () => false } });
+  const roles = [role('r4', 'Jack', 4), role('r3', 'Mods', 3), role('r2', 'Gamers', 2), role('r1', 'Novatos', 1)];
+  let sent = null;
+  const member = (id, powers, top) => ({ id, displayName: id, permissions: { has: () => powers }, roles: { highest: top } });
+  const people = { boss: member('boss', true, roles[1]), guest: member('guest', false, roles[3]) };
+  const guild = { id: 'g', ownerId: 'someone', roles: { cache: new Map([['g', { id: 'g', position: 0 }], ...roles.map((r) => [r.id, r])]), setPositions: async (p) => (sent = p) }, members: { me: member('jack', true, roles[0]), fetch: async (id) => people[id] } };
+  const flatName = (v) => String(v ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+  const tool = serverTools({}, { guildOf: () => guild, flat: flatName }).find((x) => x.name === 'manage_roles');
+  assert.match(await tool.run({ action: 'move', role: 'novatos', place: 'above', other_role: 'gamers' }, { requester: 'guest', requesterName: 'Leo' }), /Leo does not have the "Manage Roles" power/);
+  assert.equal(sent, null);
+  assert.match(await tool.run({ action: 'move', role: 'novatos', place: 'above', other_role: 'gamers' }, { requester: 'boss' }), /below "Mods" and above "Gamers"/);
+  assert.deepEqual(sent, [{ role: 'r1', position: 2 }, { role: 'r2', position: 1 }]);
+  // someone with the power still cannot lift a role over their own
+  assert.match(await tool.run({ action: 'move', role: 'novatos', place: 'above', other_role: 'mods' }, { requester: 'boss' }), /Not moved/);
+  assert.match(await tool.run({ action: 'delete', role: 'nov' }, { requester: 'boss' }), /exact name/);
+});
+
 console.log(`\n${passed} passed, ${failures.length} failed`);
 if (failures.length) {
   console.log(failures.map((f) => ` - ${f}`).join('\n'));

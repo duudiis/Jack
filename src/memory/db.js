@@ -208,11 +208,37 @@ export function openDatabase(file = path.join(DATA, 'memory.db')) {
   };
 }
 
-/** Turns free text into a safe FTS5 query: quoted terms joined with OR. */
-export function ftsQuery(text) {
-  const terms = String(text || '')
-    .toLowerCase()
-    .match(/[\p{L}\p{N}]{2,}/gu);
-  if (!terms) return null;
-  return [...new Set(terms)].slice(0, 24).map((t) => `"${t}"`).join(' OR ');
+/**
+ * Turns free text into a safe FTS5 query: quoted terms joined with OR; a phrase the person put in
+ * quotes has to be there word for word.
+ * @param prefix longer words also match what they begin ("jogo" finds "jogos")
+ * @param near Map word -> other spellings to accept for it
+ */
+export function ftsQuery(text, { prefix = false, near = null } = {}) {
+  const { phrases, words } = searchWords(text);
+  const loose = words.slice(0, 24).flatMap((t) => [prefix && t.length >= 5 ? `"${t}"*` : `"${t}"`, ...(near?.get(t) || []).map((n) => `"${n}"`)]).join(' OR ');
+  if (!phrases.length) return loose || null;
+  return `${phrases.map((p) => `"${p}"`).join(' AND ')}${loose ? ` AND (${loose})` : ''}`;
+}
+
+// words too common to look for; when a search has nothing else, they are looked for all the same
+const FILLER = new Set(
+  ('a o as os um uma uns umas de do da dos das em no na nos nas por pelo pela para pra pro com sem que se e ou mas eu tu ele ela eles elas gente voce voces me te lhe isso isto aquilo esse essa este esta esses essas aquele aquela ' +
+    'foi era ser sao ta tava to tem tinha vai ja nao sim la ai aqui ali como quando onde quem qual quais muito mais menos so tambem meu minha seu sua dele dela ' +
+    'the an of in on at for and or but i you he she it we they my your his her is are was were be been did does that these those what who when where which how with from about not').split(' '),
+);
+
+/** What a search is made of: the phrases in quotes, and the words that carry meaning. */
+export function searchWords(text) {
+  const bare = (v) => v.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const tokens = (v) => v.toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+  const phrases = [];
+  const rest = String(text || '').replace(/["\u201c\u201d]([^"\u201c\u201d]+)["\u201c\u201d]/g, (_, p) => {
+    const t = tokens(p);
+    if (t.length) phrases.push(t.join(' '));
+    return ' ';
+  });
+  const all = [...new Set(tokens(rest).filter((t) => t.length >= 2))];
+  const words = all.filter((t) => !FILLER.has(bare(t)));
+  return { phrases, words: words.length || phrases.length ? words : all };
 }

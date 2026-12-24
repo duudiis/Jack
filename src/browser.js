@@ -335,6 +335,31 @@ export class WebBrowser {
     });
   }
 
+  /** A web page as it looks, top to bottom up to a height, seen on a tab of its own so the page he is on stays put. */
+  glance(url, { width = 1000, height = 1700 } = {}) {
+    const u = assertPublicUrl(url);
+    return this.queue(async () => {
+      await this.ensure();
+      this.internalPages = (this.internalPages || 0) + 1;
+      const page = await this.browser.newPage();
+      try {
+        await this.prepare(page);
+        await page.setViewport({ width, height: 1000 });
+        await page.goto(u.href, { waitUntil: 'domcontentloaded', timeout: 20000 });
+        await page.waitForNetworkIdle({ idleTime: 500, timeout: 5000 }).catch(() => {});
+        // a cookie notice covers the page; it is left unanswered and only kept out of the picture
+        await page.evaluate(() => document.querySelectorAll('[id*="cookie" i], [class*="cookie" i]').forEach((el) => /fixed|sticky/.test(getComputedStyle(el).position) && (el.style.display = 'none'))).catch(() => {});
+        const tall = await page.evaluate(() => document.documentElement.scrollHeight).catch(() => height);
+        const shot = await page.screenshot({ type: 'jpeg', quality: 72, captureBeyondViewport: true, clip: { x: 0, y: 0, width, height: Math.min(height, Math.max(400, tall)) } });
+        return { buffer: Buffer.from(shot) };
+      } finally {
+        await page.close().catch(() => {});
+        this.internalPages--;
+        this.lastUsed = Date.now();
+      }
+    });
+  }
+
   /** A document laid out as one web page, printed to a PDF file. The page's own @page rule sets paper and margins. */
   printPdf(html, out, { header = '', footer = '', pageNumbers = false } = {}) {
     return this.internal(async (page) => {

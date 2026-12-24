@@ -35,6 +35,10 @@ Just talk. Say "Jack" to be sure he answers; otherwise he joins in when he has s
 - "Jack, para de falar companheiro" / "aprende essa gíria" (kept for good, across restarts)
 - "Jack, rola um d20" / "sorteia quem começa" / "muda teu apelido pra ..."
 - "Jack, linka meu Steam: <link do perfil>" / "o que a gente pode jogar hoje?"
+- "Jack, esse jogo é bom? O que a galera fala dele?" / "lê umas reviews engraçadas de ..."
+- "Jack, o que tu acha do meu perfil da Steam?" / "quais jogos eu tenho e nunca joguei?"
+- "Jack, bota o cargo Gamers acima do Novatos" / "marca jogatina sábado às 21h"
+- "Jack, quando foi a última vez que a gente falou de ...?" / "acha aquela parte da call que ..."
 - "Jack, toca Linkin Park" / "pula essa" / "abaixa o volume" (once Nifty is connected)
 - "Jack, gera uma imagem de ..." (posted in the chat a few seconds later)
 
@@ -230,10 +234,23 @@ Defaults are in `src/config.js`. Put only what you want to change in `config.jso
   message's with its channel too, `(msg <channel>/<message>)`. That is what reacting, replying,
   editing and deleting take, so they work in private conversations as well. `dm:<name>` as a
   channel means his private conversation with that person.
-- **Server tools:** `move_member`, `disconnect_member`, `read_audit_log` and `manage_roles`
-  (list, create, give, take). The bot needs the Move Members, View Audit Log and Manage Roles
-  permissions, and its role above the roles it hands out. Roles with moderation powers are only
-  given or taken when the owner asks; created roles are labels with no powers.
+- **Searching the transcripts:** `search_transcripts` looks only at what was really said and
+  written, by meaning and by words (longer forms and misheard spellings too, `"quotes"` for the exact
+  words), and shows the lines around each match; it can keep to a person, some days or one call, and
+  sort by newest or oldest. `read_transcript` reads a whole call and says how to carry on when it does
+  not fit; `list_sessions` with a call's id gives its outline. The talk of every call is indexed in
+  short passages (`talk` in the `chunks` table); calls from before that are indexed once, in the
+  background, on the next start (about a minute for 4,300 passages).
+  `deep_recall` starts from a first search, may take up to 12 steps, and cites line numbers.
+- **Server tools:** `move_member`, `disconnect_member`, `read_audit_log`, and in
+  `src/tools/server.js`: `manage_roles` (list, create, give, take, edit, move in the list, delete),
+  `manage_channels` (create, edit, move, lock, delete), `manage_messages` (pin, clear),
+  `manage_emojis`, `server_events`, `create_invite` and `server_info`, which also says which
+  permissions the bot has. Changing the server only goes through when the person asking holds that
+  power themself (or owns the server or the bot), and nobody moves or edits a role at or above their
+  own. The bot needs the matching permission, and its role above the roles it touches. Roles with
+  moderation powers are only given or taken when the owner asks; created roles are labels with no
+  powers. Deleting a role or a channel takes its exact name.
 - **Finishing his sentence:** when someone talks over him he pauses and yields, except when he is
   within `behavior.finishMs` (2.5 seconds) of finishing: then he says his last words. Saying his
   name or a short "para" still stops him. When he chimed in unprompted he always yields.
@@ -312,13 +329,18 @@ Defaults are in `src/config.js`. Put only what you want to change in `config.jso
 - **Steam:** put a free key from <https://steamcommunity.com/dev/apikey> in `.env` as
   `STEAM_API_KEY`. People link their account by giving Jack their profile link. Their library and
   friends are only visible if those are set to Public in Steam's privacy settings.
-  - About a person: `steam_profile` (the whole profile, with the kinds of games they like),
-    `steam_games`, `steam_achievements`, `steam_friends`, and `steam_user_content` for completed
-    games (100% of achievements; Steam keeps no list of finished games), the reviews they wrote,
-    screenshots, profile comments and wishlist.
+  - About a person (or any Steam profile link): `steam_profile` (the whole profile with its
+    showcases, the kinds of games they like, and the page itself as a picture), `steam_games`
+    (sorted and filtered: never played, co-op, by tag, best reviewed, or next to a friend's
+    library), `steam_achievements`, `steam_friends`, and `steam_user_content` for completed games
+    (100% of achievements; Steam keeps no list of finished games), the reviews they wrote,
+    screenshots (he sees them), profile comments and wishlist.
   - About games: `steam_store_search` (by name, tags, players, price, discount) and `steam_game`
     (a game's store page: price, review score, what players say, how it plays, who here owns it).
     Prices are for the country in `steam.country` (default `BR`).
+  - What players think: `steam_reviews` gives the score (everyone, Brazilian players, the last 30
+    days, month by month), the reviews that weigh most for and against, the funniest ones, and what
+    people in the group wrote.
   - `game_night` works out each person's taste from what they play (kept with their linked
     account, refreshed daily) and suggests games they share, games on their wishlists and new
     ones to buy that fit the group.

@@ -27,6 +27,11 @@ const MODE_TAGS = new Set(['Singleplayer', 'Multiplayer', 'Co-op', 'Online Co-Op
 const GENERIC_TAGS = new Set(['Indie', 'Action', 'Adventure', 'Casual', '2D', '3D', 'Free to Play', 'Early Access', 'Great Soundtrack', 'Atmospheric', 'Story Rich', 'Funny', 'Colorful', 'Controller', 'Moddable', 'Difficult', 'Realistic', 'First-Person', 'Third Person']);
 
 const strip = (html) => decodeEntities(String(html || '').replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, ' ')).replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, '\n').trim();
+// reviews are written with Steam's own [b] and [h1] marks, and some are walls of drawn characters
+const plain = (s) => String(s || '').replace(/\[\/?[a-z0-9*]+(?:=[^\]]*)?\]/gi, ' ').replace(/([^\p{L}\p{N}\s])\1{5,}/gu, '$1').replace(/\s+/g, ' ').trim();
+// the review service names filters by number, and languages by its own names
+const REVIEW_ORDER = { helpful: null, recent: 1, funny: 3 };
+export const REVIEW_LANGUAGES = { portuguese: ['brazilian', 'portuguese'], english: ['english'], spanish: ['latam', 'spanish'], any: ['all'] };
 const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
 
 export class Steam {
@@ -170,27 +175,73 @@ export class Steam {
   }
 
   /** Their uploaded screenshots, newest first. */
-  async screenshots(steamId, { count = 6, appid = 0 } = {}) {
-    const j = await this.api('IPublishedFileService/GetUserFiles/v1', { steamid: steamId, appid, numperpage: count, filetype: 4, return_short_description: 1 });
+  async screenshots(steamId, { count = 6, appid = 0, page = 1 } = {}) {
+    const j = await this.api('IPublishedFileService/GetUserFiles/v1', { steamid: steamId, appid, numperpage: count, page, filetype: 4, return_short_description: 1 });
     const files = j.response?.publishedfiledetails || [];
-    return { total: j.response?.total || 0, items: files.map((f) => ({ url: f.file_url || f.preview_url, game: f.app_name || '', caption: f.short_description || f.title || '', at: (f.time_created || 0) * 1000 })).filter((f) => f.url) };
+    return { total: j.response?.total || 0, items: files.map((f) => ({ url: f.file_url || f.preview_url, preview: f.preview_url || null, game: f.app_name || '', caption: f.short_description || f.title || '', at: (f.time_created || 0) * 1000, views: f.views || 0 })).filter((f) => f.url) };
   }
 
   /** The reviews they wrote, from their public profile (10 per page). */
   async reviews(steamId, page = 1) {
     const html = await this.page(`${COMMUNITY}/profiles/${steamId}/recommended/?p=${page}`);
     const total = Number((html.match(/of\s+([\d,.]+)\s+entries/) || [])[1]?.replace(/[,.]/g, '')) || null;
-    const items = html.split('<div class="review_box').slice(1).map((box) => {
+    const items = [];
+    const boxes = html.split('<div class="review_box_content');
+    for (const [i, box] of boxes.entries()) {
+      if (!i) continue;
       const pick = (re) => strip((box.match(re) || [])[1] || '');
-      return {
-        appid: Number((box.match(/steamcommunity\.com\/app\/(\d+)/) || [])[1]) || null,
+      const appid = Number((box.match(/steamcommunity\.com\/app\/(\d+)/) || [])[1]) || null;
+      if (!appid) continue;
+      items.push({
+        appid,
         recommended: !/Not Recommended/i.test(pick(/class="title"[^>]*>([\s\S]*?)<\/div>/)),
         hours: pick(/class="hours"[^>]*>([\s\S]*?)<\/div>/),
         posted: pick(/class="posted"[^>]*>([\s\S]*?)<\/div>/).replace(/^Posted\s*/i, '').replace(/\.$/, ''),
         text: pick(/class="content\s*"[^>]*>([\s\S]*?)<\/div>/),
+        // "10 people found this review helpful" is written just before the review it belongs to
+        votes: [...boxes[i - 1].matchAll(/([\d,]+) (?:people|person) found this review (helpful|funny)/g)].map((m) => `${m[1]} ${m[2]}`).join(', '),
+      });
+    }
+    return { total: total ?? items.length, items };
+  }
+
+  /** What one person wrote about one game, or null. */
+  reviewOf(steamId, appid) {
+    return this.cached(`review:${steamId}:${appid}`, 30 * 60000, async () => {
+      const html = await this.page(`${COMMUNITY}/profiles/${steamId}/recommended/${appid}/`);
+      const pick = (re) => strip((html.match(re) || [])[1] || '');
+      const text = pick(/<div id="ReviewText">([\s\S]*?)<\/div>/);
+      if (!text) return null;
+      const head = strip((html.match(/id="ReviewTitle">([\s\S]*?)<div id="ReviewText">/) || [])[1] || '');
+      const bar = pick(/class="ratingBar">([\s\S]*?)<\/div>/);
+      return {
+        appid: Number(appid),
+        recommended: !/Not Recommended/i.test(head),
+        hours: (head.match(/[\d.,]+ hrs on record(?: \([^)]*\))?/) || [])[0] || '',
+        posted: (head.match(/Posted:\s*([^\n]+)/) || [])[1]?.trim() || '',
+        text,
+        votes: [...bar.matchAll(/([\d,]+) (?:people|person) found this review (helpful|funny)/g)].map((m) => `${m[1]} ${m[2]}`).join(', '),
       };
     });
-    return { total: total ?? items.length, items: items.filter((r) => r.appid) };
+  }
+
+  /**
+   * What only the profile page itself shows: how many of each thing they have, their favourite
+   * badge, and the showcases they chose to put there, as text.
+   */
+  async showcases(steamId) {
+    const html = (await this.page(`${COMMUNITY}/profiles/${steamId}`)).replace(/<script[\s\S]*?<\/script>|<!--[\s\S]*?-->/g, ' ');
+    const line = (s) => strip(s).replace(/\s*\n\s*/g, ' ').replace(/\s+/g, ' ').trim();
+    const counts = [...html.matchAll(/class="count_link_label">([\s\S]*?)<\/span>[\s\S]{0,60}?class="profile_count_link_total">([\s\S]*?)<\/span>/g)].map((m) => [line(m[1]), line(m[2])]).filter(([, n]) => n);
+    const badge = line((html.match(/class="favorite_badge_description">[\s\S]*?class="name[^"]*">([\s\S]*?)<\/div>/) || [])[1] || '');
+    const shown = html.split(/<div[^>]*class="profile_customization">/).slice(1).map((part) => {
+      const head = part.match(/profile_customization_header[^>]*>([\s\S]*?)<div class="profile_customization_block[^>]*>/);
+      // names that are only in tooltips and picture titles count as well: an item or achievement showcase is all pictures
+      const hints = [...part.matchAll(/(?:data-tooltip-(?:text|html)|title|alt)="([^"]{2,200})"/g)].map((m) => line(decodeEntities(m[1])));
+      const text = line(part.slice(head ? head.index + head[0].length : 0).split(/class="profile_(?:customization|comment|rightcol)/)[0].replace(/<[^>]*$/, ''));
+      return { title: line(head?.[1] || '').slice(0, 80), text, hints: [...new Set(hints)].filter((h) => h && !text.includes(h)).slice(0, 12) };
+    });
+    return { counts, badge, shown: shown.filter((s) => s.title && !/^Recent Activity/i.test(s.title) && (s.text || s.hints.length)) };
   }
 
   /** The comments other people left on their profile, newest first. */
@@ -377,21 +428,61 @@ export class Steam {
     });
   }
 
-  /** What players wrote about a game: a few of the reviews other players found most helpful. */
-  async playerReviews(appid, count = 4) {
+  /**
+   * Players' reviews of a game, from Steam's review service.
+   * @param opts.order 'helpful' (lately), 'funny' or 'recent' ; opts.verdict 'positive' | 'negative' | null
+   * @param opts.languages Steam's names for them ('brazilian', 'english'), or ['all']
+   * @returns {summary: {label, pct, count} | null, matching, items: [{recommended, hours, language, helpful, funny, at, text}]}
+   */
+  async gameReviews(appid, { order = 'helpful', verdict = null, languages = ['all'], count = 10 } = {}) {
+    const p = new URLSearchParams({ appid: String(appid), num_per_page: String(Math.max(1, Math.min(100, count))) });
+    if (REVIEW_ORDER[order]) p.set('filter', String(REVIEW_ORDER[order]));
+    else p.set('day_range', '365');
+    if (verdict) p.set('review_type', verdict === 'negative' ? '2' : '1');
+    languages.forEach((l, i) => p.set(`languages[${i}]`, l));
+    return this.cached(`reviews:${p}`, 15 * 60000, async () => {
+      const r = await fetch(`${API}/IUserReviewsService/GetAppReviews/v1/?${p}`, { signal: AbortSignal.timeout(12000) });
+      if (!r.ok) throw new Error(`Steam answered ${r.status}`);
+      const res = (await r.json()).response || {};
+      const q = res.query_summary || {};
+      return {
+        summary: q.total_reviews ? { label: q.review_score_desc, pct: Math.round((q.total_positive / q.total_reviews) * 100), count: q.total_reviews } : null,
+        matching: res.total_matching ?? null,
+        items: (res.reviews || []).map((x) => ({
+          recommended: Boolean(x.voted_up),
+          hours: Math.round((x.author?.playtime_at_review ?? x.author?.playtime_forever ?? 0) / 60),
+          language: x.language,
+          helpful: x.votes_up || 0,
+          // Steam sends an enormous number here for some old reviews
+          funny: x.votes_funny > 0 && x.votes_funny < 1e7 ? x.votes_funny : 0,
+          at: (x.timestamp_created || 0) * 1000,
+          free: Boolean(x.received_for_free),
+          refunded: Boolean(x.refunded),
+          text: plain(x.review),
+        })).filter((x) => x.text),
+      };
+    });
+  }
+
+  /** How a game's reviews went over time: the last 30 days, and month by month. */
+  async reviewTrend(appid) {
+    const { results } = JSON.parse(await this.page(`${STORE}/appreviewhistogram/${appid}?l=english`));
+    const total = (list) => list.reduce((s, x) => ({ up: s.up + x.recommendations_up, down: s.down + x.recommendations_down }), { up: 0, down: 0 });
+    const rate = ({ up, down }) => (up + down ? { pct: Math.round((up / (up + down)) * 100), count: up + down } : null);
+    return {
+      recent: rate(total(results?.recent || [])),
+      every: results?.rollup_type || 'month',
+      steps: (results?.rollups || []).map((x) => ({ at: x.date * 1000, ...rate(total([x])) })).filter((x) => x.count),
+    };
+  }
+
+  /** How many people are in a game right now, or null. */
+  async playersNow(appid) {
     try {
-      const html = await this.page(`${COMMUNITY}/app/${appid}/reviews/?browsefilter=toprated&filterLanguage=english`);
-      return html.split('class="apphub_Card ').slice(1, count + 1).map((card) => {
-        const pick = (re) => strip((card.match(re) || [])[1] || '');
-        return {
-          recommended: !/Not Recommended/i.test(pick(/class="title">([\s\S]*?)<\/div>/)),
-          hours: pick(/class="hours">([\s\S]*?)<\/div>/),
-          text: pick(/class="apphub_CardTextContent">([\s\S]*?)<\/div>\s*<\/div>/).replace(/^Posted:[^\n]*\n?/i, '').trim(),
-        };
-      }).filter((r) => r.text);
-    } catch (e) {
-      log.debug(`player reviews of ${appid} failed: ${e.message}`);
-      return [];
+      const r = await fetch(`${API}/ISteamUserStats/GetNumberOfCurrentPlayers/v1/?appid=${appid}`, { signal: AbortSignal.timeout(8000) });
+      return (await r.json()).response?.player_count ?? null;
+    } catch {
+      return null;
     }
   }
 

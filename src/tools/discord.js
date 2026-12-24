@@ -10,16 +10,12 @@ import { download, extOf, fromHandle } from '../files.js';
 import { fileTags, loadImages, MAX_IMAGES, messageImages } from '../vision.js';
 import { animeScene, byHand, nameOfPicture } from '../reverse.js';
 import { A, B, E, input, N, S } from './registry.js';
+import { serverTools } from './server.js';
 import { imageSearch, webSearch } from './web.js';
 
 const log = logger('discord-tools');
 
 const VOICE_TYPES = new Set([2, 13]); // GuildVoice, GuildStageVoice
-// a role with any of these gives power over other people or the server: only the owner hands those out
-const ELEVATED = [
-  P.Administrator, P.ManageGuild, P.ManageRoles, P.ManageChannels, P.KickMembers, P.BanMembers, P.ModerateMembers, P.ManageWebhooks, P.ManageMessages,
-  P.MentionEveryone, P.ManageNicknames, P.MoveMembers, P.MuteMembers, P.DeafenMembers, P.ViewAuditLog, P.ManageThreads, P.ManageEvents, P.ManageGuildExpressions,
-].filter(Boolean);
 
 export function discordTools(app) {
   const guildOf = (ctx) => app.client.guilds.cache.get(ctx.guildId) || ctx.channel?.guild || app.client.guilds.cache.first();
@@ -646,13 +642,30 @@ export function discordTools(app) {
     },
     {
       name: 'set_nickname',
-      description: 'Change your own nickname on this server (the name shown next to your messages and in the call). You will also answer when people call you by it. An empty nickname goes back to your normal name.',
-      schema: input({ nickname: S('the new nickname, up to 32 characters; empty to reset') }, ['nickname']),
-      run: async ({ nickname }, ctx) => {
+      description: 'Change a nickname on this server (the name shown in the call and next to messages): your own by default, or somebody else\'s. An empty nickname goes back to the normal name. You also answer to your own new nickname. For another person, the one asking needs the "Manage Nicknames" power, or to be that person.',
+      schema: input({ nickname: S('the new nickname, up to 32 characters; empty to reset'), user: S('whose: a name or id, "me" for the person asking; omit for your own') }, ['nickname']),
+      run: async ({ nickname, user }, ctx) => {
         const guild = guildOf(ctx);
         const me = guild?.members.me;
         if (!me) return 'I cannot find myself on this server.';
         const nick = String(nickname || '').trim().slice(0, 32);
+        const target = user ? await memberFor(user, ctx) : me;
+        if (!target) return unknownPerson(ctx, user);
+        if (target.id !== me.id) {
+          const asker = ctx.requester ? await guild.members.fetch(ctx.requester).catch(() => null) : null;
+          const boss = ctx.requester && (ctx.requester === ctx.ownerId || ctx.requester === guild.ownerId);
+          const own = target.id === ctx.requester;
+          if (!boss && !asker?.permissions.has(own ? P.ChangeNickname : P.ManageNicknames)) return `Not done: ${ctx.requesterName || 'the person asking'} does not have the "${own ? 'Change' : 'Manage'} Nicknames" power on this server, and I only do this for someone who does.`;
+          if (!boss && !own && asker.roles.highest.comparePositionTo(target.roles.highest) <= 0) return `Not done: ${target.displayName} is ranked at or above ${asker.displayName} on this server.`;
+          if (target.id === guild.ownerId) return `Not done: ${target.displayName} owns the server, and Discord lets nobody else change the owner's nickname.`;
+          const before = target.displayName;
+          try {
+            await target.setNickname(nick || null, `asked by ${ctx.requesterName || 'someone'}`);
+          } catch (e) {
+            return `Discord refused (${e.message}). I need the "Manage Nicknames" permission, and my role has to be above ${before}'s.`;
+          }
+          return nick ? `${before} is now "${nick}" on this server.` : `${before}'s nickname was reset.`;
+        }
         try {
           await me.setNickname(nick || null, `asked by ${ctx.requesterName || 'someone'}`);
         } catch (e) {
@@ -879,69 +892,6 @@ export function discordTools(app) {
       },
     },
     {
-      name: 'manage_roles',
-      description:
-        'Server roles (cargos): "list" them; "create" a new one (a name and optionally a colour: it is a label, with no powers); "give" a role to someone or "take" it from them. Roles that carry moderation powers (admin, kick, ban, manage anything) are only given or taken when the owner asks.',
-      schema: input(
-        {
-          action: E(['list', 'create', 'give', 'take'], 'what to do'),
-          role: S('the role\'s name (for create: the name of the new role)'),
-          user: S('for give and take: who (name or id, "me" for the person asking). With create: also give the new role to this person'),
-          color: S('for create: a hex colour such as #ff8800'),
-          show_separately: B('for create: list its members apart in the member list'),
-          mentionable: B('for create: let anyone @mention the role'),
-        },
-        ['action'],
-      ),
-      run: async ({ action, role, user, color, show_separately, mentionable }, ctx) => {
-        const guild = guildOf(ctx);
-        const elevated = (r) => r.permissions.any(ELEVATED);
-        const reason = `asked by ${ctx.requesterName || 'someone'}`;
-        const refused = (e) => `Discord refused (${e.message}). I need the "Manage Roles" permission, and my own role has to be above the role in question.`;
-        if (action === 'list') {
-          const roles = [...guild.roles.cache.values()].filter((r) => r.id !== guild.id).sort((a, b) => b.position - a.position);
-          return roles.length ? roles.map((r) => `- ${r.name}: ${r.members.size} member(s)${elevated(r) ? '; has moderation powers' : ''}${r.managed ? '; belongs to a bot or integration' : !r.editable ? '; above my own role, so I cannot hand it out' : ''}`).join('\n') : 'This server has no roles besides @everyone.';
-        }
-        if (!role) return 'Say which role.';
-        if (action === 'create') {
-          if (guild.roles.cache.some((r) => r.name.toLowerCase() === role.trim().toLowerCase())) return `There is already a role called "${role}".`;
-          const hex = /^#?[0-9a-f]{6}$/i.test(String(color || '').trim()) ? `#${String(color).trim().replace('#', '')}` : undefined;
-          let made;
-          try {
-            made = await guild.roles.create({ name: role.trim().slice(0, 100), ...(hex ? { color: hex } : {}), hoist: Boolean(show_separately), mentionable: Boolean(mentionable), permissions: [], reason });
-          } catch (e) {
-            return refused(e);
-          }
-          if (!user) return `Created the role "${made.name}"${hex ? ` in ${hex}` : ''}. It is a label with no powers.`;
-          const m = await memberFor(user, ctx);
-          if (!m) return `Created the role "${made.name}", but I do not know who "${user}" is.`;
-          try {
-            await m.roles.add(made, reason);
-            return `Created the role "${made.name}" and gave it to ${m.displayName}.`;
-          } catch (e) {
-            return `Created the role "${made.name}", but could not give it to ${m.displayName}: ${refused(e)}`;
-          }
-        }
-        const low = role.trim().toLowerCase().replace(/^@/, '');
-        const all = [...guild.roles.cache.values()].filter((r) => r.id !== guild.id);
-        const found = all.find((r) => r.name.toLowerCase() === low) || all.find((r) => r.name.toLowerCase().startsWith(low)) || all.find((r) => r.name.toLowerCase().includes(low));
-        if (!found) return `There is no role called "${role}". Roles: ${all.map((r) => r.name).join(', ') || 'none'}.`;
-        if (found.managed) return `"${found.name}" belongs to a bot or integration and cannot be handed out.`;
-        if (elevated(found) && ctx.requester !== ctx.ownerId) return `Not allowed: "${found.name}" carries moderation powers, so only ${ctx.ownerName || 'the owner'} can have it given or taken.`;
-        const m = await memberFor(user || 'me', ctx);
-        if (!m) return `I do not know who "${user}" is on this server.`;
-        const has = m.roles.cache.has(found.id);
-        if (action === 'give' && has) return `${m.displayName} already has "${found.name}".`;
-        if (action === 'take' && !has) return `${m.displayName} does not have "${found.name}".`;
-        try {
-          await (action === 'give' ? m.roles.add(found, reason) : m.roles.remove(found, reason));
-        } catch (e) {
-          return refused(e);
-        }
-        return action === 'give' ? `Gave "${found.name}" to ${m.displayName}.` : `Took "${found.name}" from ${m.displayName}.`;
-      },
-    },
-    {
       name: 'leave_call',
       description: 'Leave the voice call.',
       schema: input({}),
@@ -951,5 +901,6 @@ export function discordTools(app) {
         return 'Leaving in a moment. Say a short goodbye.';
       },
     },
+    ...serverTools(app, { guildOf, memberFor, unknownPerson, channelOf, picturesOf, fetchMessage, flat }),
   ];
 }

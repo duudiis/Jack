@@ -80,7 +80,9 @@ looks one up:
   fixed line, any tool, or an instruction for him, with a tolerance for what
   speech recognition gets wrong.
 - **Everything else:** timers and reminders tied to events ("when I start
-  playing"), a soundboard, Steam libraries ("what can we all play tonight?"),
+  playing"), a soundboard, Steam libraries, profiles and
+  reviews ("what can we all play tonight?", "is it any good?"), running the server
+  (roles, channels, events),
   dice, and looking at a screen someone is sharing on [Kith](https://github.com/duudiis/Kith).
 
 **Long jobs.** He says what he is about to do before a slow tool starts, gives

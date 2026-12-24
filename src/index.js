@@ -115,7 +115,8 @@ async function main() {
     background(async () => {
       if (app.shuttingDown) return;
       await consolidatePending({ memory, llm }, { exclude: app.session?.id });
-      await memory.embedPending(2000);
+      memory.indexOldTalk();
+      await memory.embedPending(20000);
       app.session?.speaker.refreshLexicon();
     }).catch((e) => log.error('background consolidation failed:', e));
   app.afterSession = () => consolidate();

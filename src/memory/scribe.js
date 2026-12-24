@@ -2,7 +2,7 @@
 // (so the current topic is known and recent talk is searchable) and again when the call ends.
 
 import { arr, obj, str, num } from '../llm/index.js';
-import { clock, logger, truncate } from '../util.js';
+import { logger, truncate } from '../util.js';
 
 const log = logger('scribe');
 
@@ -60,10 +60,7 @@ export async function segmentNext({ memory, llm }, sessionId, { force = false, m
     memory.db.run('INSERT INTO segments (session_id, start_ts, end_ts, first_utt, last_utt, title, summary, topics) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', sessionId, first.ts, last.end_ts || last.ts, first.id, last.id, truncate(out.title, 120), out.summary, JSON.stringify(out.topics || [])).lastInsertRowid,
   );
   memory.db.run(`UPDATE utterances SET segment_id = ? WHERE session_id = ? AND segment_id IS NULL AND id <= ? AND kind IN ('voice','text','bot','event')`, segId, sessionId, cut);
-  // searchable text: the summary plus the talk itself, so exact words can still be found by meaning
-  const talk = part.filter((l) => l.kind !== 'event').map((l) => `${l.name}: ${l.text}`).join(' / ');
-  const present = [...new Set(part.map((l) => l.user_id).filter(Boolean))];
-  memory.putChunk({ kind: 'segment', ref: segId, sessionId, ts: first.ts, title: out.title, text: `${out.summary}\n(${clock(first.ts)}–${clock(last.ts)}) ${truncate(talk, 1400)}`, present });
+  memory.indexSegment(segId); // the summary and the talk itself, so both can be found by meaning
   log.info(`segment closed: "${out.title}" (${part.length} lines)`);
   return { segmentId: segId, currentTopic: out.current_topic || out.title };
 }
