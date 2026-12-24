@@ -23,6 +23,13 @@ const when = (ts) => {
 };
 const minutes = (a, b) => (a && b ? Math.round((b - a) / 6000) / 10 : null);
 
+/** A sound that came out as words nobody said would spoil every count. Older lines have no mark, only how sure it was. */
+function phantom(u) {
+  if (u.kind !== 'voice') return false;
+  const m = pj(u.meta, {});
+  return Boolean(m.unsure) || (m.sure < -0.8 && m.voicedMs < 900) || /^(\W*tchau\W*){2,}$/i.test(u.text);
+}
+
 /** Only what the script mentions is loaded. Forgotten lines and private messages are never handed over. */
 function records(db, code, botName) {
   const uses = (name) => new RegExp(`\\b${name}\\b`).test(code);
@@ -30,9 +37,10 @@ function records(db, code, botName) {
   const nameOf = (id, fallback) => names.get(id) || fallback || '?';
   const spoken = (kinds) =>
     db
-      .prepare(`SELECT id, ts, end_ts, kind, user_id, name, text, session_id, channel_name, present FROM utterances
+      .prepare(`SELECT id, ts, end_ts, kind, user_id, name, text, session_id, channel_name, present, meta FROM utterances
         WHERE redacted = 0 AND kind IN (${kinds.map(() => '?').join(',')}) AND (guild_id IS NOT NULL OR kind = 'voice') AND lower(coalesce(channel_name, '')) != 'dm' ORDER BY ts, id`)
       .all(...kinds)
+      .filter((u) => !phantom(u))
       .map((u) => ({
         id: u.id, ...when(u.ts), who: u.kind === 'bot' ? botName : u.user_id ? nameOf(u.user_id, u.name) : u.name || null, kind: u.kind, text: u.text,
         seconds: u.end_ts > u.ts ? Math.round((u.end_ts - u.ts) / 100) / 10 : 0, call: u.session_id, channel: u.channel_name,

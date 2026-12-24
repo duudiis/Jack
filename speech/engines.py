@@ -27,7 +27,7 @@ GPU = threading.RLock()
 HALLUCINATIONS = (
     "legendas pela comunidade", "amara.org", "obrigado por assistir", "obrigada por assistir",
     "thanks for watching", "thank you for watching", "subtitles by", "inscreva-se no canal",
-    "subscribe to", "tchau tchau", "legenda adriana zanotto", "www.", "♪",
+    "subscribe to", "legenda adriana zanotto", "www.", "♪",
 )
 
 
@@ -70,6 +70,32 @@ def collapse_loops(text):
 BLIPS = {"tchau", "tchau tchau", "thank you", "thanks", "you", "bye", "bye bye", "obrigado", "obrigada"}
 
 
+def bare(text):
+    """Only the words, lower case: "Tchau, tchau." and "tchau tchau" are the same thing said."""
+    return " ".join(re.sub(r"[^\w' ]+", " ", text.lower()).split())
+
+
+def is_noise_loop(raw, speech_s):
+    """True when the whole text is one bit said over and over that nobody said: a word Whisper is known
+    to invent, or more repeats than fit in the time. "vai, vai, vai, vai" in two seconds is a person."""
+    words = bare(raw).split()
+    for size in range(1, 5):
+        unit = words[:size]
+        times = len(words) // size
+        if times < 4 or unit * times != words[:size * times] or words[size * times:] != unit[:len(words) - size * times]:
+            # the last word is often cut short where the decoder was stopped
+            if times < 5 or unit * (times - 1) != words[:size * (times - 1)]:
+                continue
+        return " ".join(unit) in BLIPS or times * size > 4 * speech_s + 3
+    return False
+
+
+def is_unsure(text, speech_s, logprob):
+    """A short sound that came out as words Whisper itself does not believe. Often a noise, sometimes
+    a real mumble: the line is kept but marked, so nothing is built on it."""
+    return speech_s < 1.0 and logprob < -0.8 and len(text.split()) <= 5
+
+
 def token_limit(audio):
     """The most a person can say in this much audio. It ends a runaway loop in a fraction of a second."""
     return int(min(224, 20 + 14 * len(audio) / 16000))
@@ -88,9 +114,12 @@ def pick_language(probs, langs, lock, prior):
     return best, scored
 
 
-def second_guess(scored, lang, lock, prior, langs):
-    """The person's usual language, when the ear went against it: worth decoding in that one too. Else None."""
+def second_guess(scored, lang, lock, prior, langs, logprob=-9.0):
+    """The person's usual language, when the ear went against it: worth decoding in that one too. Else
+    None, also when there is no real doubt: a clear ear and a first reading that came out sure."""
     if lock in langs or len(scored) < 2:
+        return None
+    if scored[lang] >= 0.85 * (sum(scored.values()) or 1) and logprob > -0.45:
         return None
     usual = prior if prior in scored else langs[0]
     return usual if lang != usual else None
@@ -103,17 +132,20 @@ def spoken_language(text, lang, langs):
     return said if said in langs else lang
 
 
-def looks_hallucinated(text, speech_s, no_speech, logprob):
+def looks_hallucinated(text, speech_s, no_speech, logprob, raw=None):
+    """`raw` is the text before loops were shortened."""
     low = text.lower().strip()
     if not low:
         return True
-    if any(h in low for h in HALLUCINATIONS):
+    if any(h in low or h in bare(text) for h in HALLUCINATIONS):
+        return True
+    if raw and is_noise_loop(raw, speech_s):
         return True
     if no_speech > 0.6 and logprob < -1.0:
         return True
-    words = re.sub(r"[^\w' ]+", " ", low).split()
+    words = bare(text).split()
     # the words a noise gets turned into, heard without confidence in a short blip
-    if " ".join(words) in BLIPS and speech_s < 1.0 and (no_speech > 0.3 or logprob < -0.7):
+    if " ".join(words) in BLIPS and speech_s < 1.2 and (no_speech > 0.3 or logprob < -0.5):
         return True
     # nobody says this many words in this little time
     if len(words) > 4 + 6 * speech_s:
@@ -153,6 +185,12 @@ class OpenAIWhisperSTT:
             with torch.inference_mode():
                 self.model.transcribe(np.zeros(16000, dtype=np.float32), language="en", fp16=self.fp16,
                                       temperature=0.0, without_timestamps=True)
+                # and the first word timing (see live) takes seconds: a finished line must not wait behind it
+                from whisper.timing import find_alignment
+                tok = whisper.tokenizer.get_tokenizer(self.model.is_multilingual, num_languages=self.model.num_languages,
+                                                      language="pt", task="transcribe")
+                mel = whisper.log_mel_spectrogram(np.zeros(480000, dtype=np.float32), n_mels=self.model.dims.n_mels).to(self.device)
+                find_alignment(self.model, tok, tok.encode(" um dois três"), mel.half() if self.fp16 else mel, 300)
             torch.cuda.empty_cache()
         self.vad = load_silero_vad()
         self.lock = threading.Lock()
@@ -169,26 +207,32 @@ class OpenAIWhisperSTT:
         audio = level(audio[a:b])
         w = self.whisper
         langs = list(langs)
+        # A reading Whisper is unhappy with is tried again, looser. On a short clip that is nearly always
+        # a noise: the retries cost seconds and only produce a different invention.
+        tries = (0.0, 0.4) if speech_s >= 2.0 else (0.0,)
 
         def decode(lang):
             res = self.model.transcribe(
-                audio, language=lang, task="transcribe", fp16=self.fp16, temperature=(0.0, 0.2, 0.4),
+                audio, language=lang, task="transcribe", fp16=self.fp16, temperature=tries,
                 condition_on_previous_text=False, initial_prompt=prompt or None, without_timestamps=True,
                 no_speech_threshold=0.6, logprob_threshold=-1.0, compression_ratio_threshold=2.4,
                 sample_len=token_limit(audio), **({"beam_size": self.beam} if self.beam > 1 else {}))
             segs = res.get("segments") or []
-            return {"lang": lang, "text": collapse_loops((res.get("text") or "").strip()),
+            raw = (res.get("text") or "").strip()
+            return {"lang": lang, "raw": raw, "text": collapse_loops(raw),
                     "no_speech": max((s.get("no_speech_prob", 0.0) for s in segs), default=1.0),
                     "logprob": float(np.mean([s.get("avg_logprob", -2.0) for s in segs])) if segs else -2.0}
 
+        asked = time.time()
         with self.lock, GPU, torch.inference_mode():
+            waited = int((time.time() - asked) * 1000)
             mel = w.log_mel_spectrogram(w.pad_or_trim(audio), n_mels=self.model.dims.n_mels).to(self.device)
             if self.fp16:
                 mel = mel.half()
             _, probs = self.model.detect_language(mel)
             lang, scored = pick_language(probs, langs, lock, prior)
             got = decode(lang)
-            other = second_guess(scored, lang, lock, prior, langs) if self.both else None
+            other = second_guess(scored, lang, lock, prior, langs, got["logprob"]) if self.both else None
             if other:
                 # the ear alone is a weak judge of language on a short line: it went against what this
                 # person usually speaks, so decode in that one too and keep it when Whisper is clearly surer of it
@@ -198,10 +242,53 @@ class OpenAIWhisperSTT:
         text, no_speech, logprob = got["text"], got["no_speech"], got["logprob"]
         lang = spoken_language(text, got["lang"], langs)
         out = {"language": lang, "lang_probs": scored, "no_speech_prob": float(no_speech), "avg_logprob": logprob,
-               "speech_s": round(speech_s, 2), "ms": int((time.time() - t0) * 1000), **({"both": True} if other else {})}
-        if looks_hallucinated(text, speech_s, no_speech, logprob):
+               "speech_s": round(speech_s, 2), "ms": int((time.time() - t0) * 1000), "waited": waited, **({"both": True} if other else {})}
+        if looks_hallucinated(text, speech_s, no_speech, logprob, got["raw"]):
             return {**out, "text": "", "skipped": "hallucination", "raw": text}
-        return {**out, "text": text}
+        return {**out, "text": text, **({"unsure": True} if is_unsure(text, speech_s, logprob) else {})}
+
+    def live(self, audio, langs=("pt", "en"), lock="auto", prior=None, prompt=None):
+        """What someone still talking has said so far: {words: [{w, s, e}]}, times in ms from the start.
+        One plain reading, and only when nothing else is waiting: a finished line always goes first."""
+        import torch
+        from whisper.timing import find_alignment, merge_punctuations
+        t0 = time.time()
+        if not self.lock.acquire(blocking=False):
+            return {"busy": True}
+        try:
+            if not GPU.acquire(blocking=False):
+                return {"busy": True}
+            try:
+                bounds = speech_bounds(self.vad, audio)
+                if bounds is None or bounds[0] < 0.5:
+                    return {"words": []}
+                speech_s, a, b = bounds
+                clip = level(audio[a:b])
+                w = self.whisper
+                with torch.inference_mode():
+                    mel = w.log_mel_spectrogram(w.pad_or_trim(clip), n_mels=self.model.dims.n_mels).to(self.device)
+                    if self.fp16:
+                        mel = mel.half()
+                    heard = self.model.embed_audio(mel.unsqueeze(0))[0]
+                    _, probs = self.model.detect_language(heard)
+                    lang, _ = pick_language(probs, list(langs), lock, prior)
+                    got = w.decode(self.model, heard, w.DecodingOptions(
+                        language=lang, temperature=0.0, without_timestamps=True, fp16=self.fp16,
+                        prompt=prompt or None, sample_len=token_limit(clip)))
+                    if looks_hallucinated(collapse_loops(got.text), speech_s, got.no_speech_prob, got.avg_logprob, got.text):
+                        return {"words": [], "ms": int((time.time() - t0) * 1000)}
+                    tok = w.tokenizer.get_tokenizer(self.model.is_multilingual, num_languages=self.model.num_languages,
+                                                    language=lang, task="transcribe")
+                    tokens = [t for t in got.tokens if t < tok.eot]
+                    words = find_alignment(self.model, tok, tokens, mel, min(3000, len(clip) // 160))
+                    merge_punctuations(words, "\"'“¿([{-", "\"'.。,，!！?？:：”)]}、")
+            finally:
+                GPU.release()
+        finally:
+            self.lock.release()
+        ms = a / 16
+        return {"words": [{"w": x.word, "s": int(ms + x.start * 1000), "e": int(ms + x.end * 1000)} for x in words if x.word.strip()],
+                "language": spoken_language(got.text, lang, list(langs)), "ms": int((time.time() - t0) * 1000)}
 
 
 class FasterWhisperSTT:
@@ -231,15 +318,16 @@ class FasterWhisperSTT:
             segments, _ = self.model.transcribe(audio, language=lang, beam_size=5, initial_prompt=prompt or None,
                                                 condition_on_previous_text=False, without_timestamps=True)
             segs = list(segments)
-        text = collapse_loops(" ".join(s.text.strip() for s in segs).strip())
+        raw = " ".join(s.text.strip() for s in segs).strip()
+        text = collapse_loops(raw)
         lang = spoken_language(text, lang, list(langs))
         no_speech = max((s.no_speech_prob for s in segs), default=1.0)
         logprob = float(np.mean([s.avg_logprob for s in segs])) if segs else -2.0
         out = {"language": lang, "lang_probs": scored, "no_speech_prob": float(no_speech), "avg_logprob": logprob,
                "speech_s": round(speech_s, 2), "ms": int((time.time() - t0) * 1000)}
-        if looks_hallucinated(text, speech_s, no_speech, logprob):
+        if looks_hallucinated(text, speech_s, no_speech, logprob, raw):
             return {**out, "text": "", "skipped": "hallucination", "raw": text}
-        return {**out, "text": text}
+        return {**out, "text": text, **({"unsure": True} if is_unsure(text, speech_s, logprob) else {})}
 
 
 class KokoroOnnxTTS:

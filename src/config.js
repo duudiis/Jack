@@ -68,6 +68,9 @@ export const defaults = {
     pauseMs: 260, // a pause this long starts recognition; if the sentence sounds finished, the bot acts on it
     silenceMs: 900, // silence this long ends an utterance even if it sounded unfinished
     maxUtteranceMs: 25000,
+    liveAfterMs: 2500, // someone still talking after this long is transcribed as they go, instead of only at the end
+    liveEveryMs: 1000, // how often; words that come out the same twice in a row are taken as said
+    livePartMs: 8000, // with no end of sentence in sight, what was said becomes a line of its own after this long
     minVoicedMs: 250, // shorter than this is a cough, not speech
     bargeInMs: 700, // someone talking over the bot for this long makes it pause and listen
     bargeInStopMs: 1700, // ...and for this long makes it give up the floor. A laugh or a quick "aham" lets it carry on.

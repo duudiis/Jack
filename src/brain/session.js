@@ -40,6 +40,8 @@ const busyWith = (name) =>
     : /^(web_search|read_webpage|browser_|search_images|reverse_image|steam_|game_night)/.test(name) ? 'web'
       : /^(search_memory|read_transcript|get_page|timeline|list_sessions|deep_recall|run_script)/.test(name) ? 'memory'
         : /^(edit_image|edit_document|convert_file|read_file|view_image|kith_view|generate_image)/.test(name) ? 'file' : 'any';
+const sameWord = (a, b) => a.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '') === b.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+const SENTENCE_END = /[.!?…]["'”)]?$/;
 const pick = (list) => list[Math.floor(Math.random() * list.length)];
 // "you" in the singular, as a word of its own ("vocês" is the whole group, not the bot)
 const SECOND_PERSON = /(?<!\p{L})(você|voce|vc|cê|tu|teu|tua|contigo|you|your|yours|you're|youre)(?!\p{L})/iu;
@@ -117,8 +119,19 @@ export class Session {
     this.io.on('pause', (p) => this.onPause(p).catch((e) => log.error('utterance failed:', e)));
     this.io.on('resumed', ({ userId, id }) => {
       const rec = this.probes.get(userId);
-      if (rec?.id === id) rec.cancelled = true;
+      if (rec?.id !== id) return;
+      rec.cancelled = true;
+      if (rec.res && !rec.done) this.keepPause(rec);
     });
+    // long speeches are followed while they last, in pieces (see heardSoFar)
+    this.live = new Map(); // userId -> the latest reading of what they are in the middle of saying
+    this.saying = new Map(); // userId -> {texts, line}: pieces of theirs already written down, with more to come
+    this.liveNext = new Map(); // readings waiting for their turn, the newest per person
+    this.io.on('growing', (p) => {
+      this.liveNext.set(p.userId, p);
+      this.pumpLive().catch((e) => log.debug('live reading:', e.message));
+    });
+    this.io.on('dropped', ({ userId }) => this.closeSaying(userId));
     this.io.on('end', ({ userId, id }) => {
       const rec = this.probes.get(userId);
       if (!rec || rec.id !== id || rec.cancelled) return;
@@ -170,7 +183,7 @@ export class Session {
   // ------------------------------------------------------------------ lines
 
   addLine({ kind, text, userId = null, name = null, ts = Date.now(), endTs = null, lang = null, meta = null, channelId, channelName, msgId = null, pend = true }) {
-    const row = { kind, text, user_id: userId, name, ts, channel_name: channelName ?? this.channelName, channel_id: channelId ?? this.channelId, msg_id: msgId };
+    const row = { kind, text, user_id: userId, name, ts, channel_name: channelName ?? this.channelName, channel_id: channelId ?? this.channelId, msg_id: msgId, meta };
     const id = this.memory.add({
       sessionId: this.id, guildId: this.guildId, kind, text, userId, name, ts, endTs, lang, meta, msgId,
       channelId: channelId ?? this.channelId, channelName: row.channel_name, present: this.people().map((p) => p.id),
@@ -179,7 +192,17 @@ export class Session {
     const line = { id, kind, text, userId, name, ts, str: this.memory.formatLine(row, { msg: true }) };
     this.recent.push(line);
     if (this.recent.length > 80) this.recent.shift();
-    if (pend) this.pending.push(line.str);
+    if (pend) {
+      // what was said first is read first, also when it took longer to say or to transcribe
+      let at = this.pending.length;
+      if (kind === 'voice') {
+        for (; at > 0; at--) {
+          const before = this.recent.findLast((l) => l.str === this.pending[at - 1]);
+          if (before?.kind !== 'voice' || before.ts <= ts) break;
+        }
+      }
+      this.pending.splice(at, 0, line.str);
+    }
     if (kind === 'voice' || kind === 'text' || kind === 'bot') this.sinceSegment++;
     return line;
   }
@@ -263,16 +286,140 @@ export class Session {
     else this.answerHeld();
   }
 
+  // ------------------------------------------------------------------ long speeches, as they are said
+
+  /** One reading at a time, for whoever is talking at length. Finished lines always go before these. */
+  async pumpLive() {
+    if (this.livePass || this.liveOff || !this.active) return;
+    const next = this.liveNext.values().next().value;
+    if (!next) return;
+    this.liveNext.delete(next.userId);
+    this.livePass = true;
+    try {
+      const { speech, settings } = this.app;
+      const res = await speech.sttLive?.(next.pcm, { lock: settings.get('languageLock'), prior: this.langOf.get(next.userId) || null, prompt: this.sttPrompt(next.userId) });
+      if (!res || res.unsupported) this.liveOff = true; // this engine only does whole lines: pauses still split them
+      else if (res.busy) setTimeout(() => this.active && !this.liveNext.has(next.userId) && this.liveNext.set(next.userId, next) && this.pumpLive(), 250).unref?.();
+      else if (this.active && res.words?.length) this.heardSoFar(next, res);
+    } finally {
+      this.livePass = false;
+    }
+    return this.pumpLive();
+  }
+
+  /**
+   * A reading of what someone is still saying. The end of it is a guess (a word cut in half), but
+   * words that came out the same in two readings are settled. A settled sentence becomes a line
+   * right away and its audio is let go, so only what follows is transcribed from then on.
+   */
+  heardSoFar(p, res) {
+    const words = res.words;
+    const last = this.live.get(p.userId);
+    let agreed = 0;
+    if (last?.part === p.part) while (agreed < words.length && agreed < last.words.length && sameWord(words[agreed].w, last.words[agreed].w)) agreed++;
+    const now = { userId: p.userId, part: p.part, words, agreed, startedAt: p.startedAt, wallAt: p.wallAt, language: res.language, ms: res.ms };
+    this.live.set(p.userId, now);
+    const top = Math.min(agreed, words.length - 1) - 1; // never the last word: more of it may be coming
+    for (let i = top; i >= 0 && words[i].e >= 1500; i--) {
+      if (SENTENCE_END.test(words[i].w) && SENTENCE_END.test(last.words[i].w)) return this.cutAt(now, i);
+    }
+    if (top >= 0 && words[top].e >= cfg.behavior.livePartMs) {
+      let i = top;
+      while (i > 0 && !(words[i].w.endsWith(',') && words[i].e >= 3000)) i--;
+      return this.cutAt(now, i || top);
+    }
+    return false;
+  }
+
+  /** Words 0..i of a reading become a line of their own. False if that audio is no longer waiting. */
+  cutAt(l, i) {
+    while (i > 0 && l.words[i + 1] && !/^\s/.test(l.words[i + 1].w)) i--; // "lock" + "-in" is one word
+    const taken = this.io.cut?.(l.userId, l.part, l.words[i].e);
+    if (this.live.get(l.userId) === l) this.live.delete(l.userId);
+    if (!taken) return false;
+    const text = l.words.slice(0, i + 1).map((w) => w.w).join('').trim();
+    return this.addPart(l.userId, { text, ts: l.startedAt, endTs: taken.endedAt, lang: l.language, voicedMs: taken.voicedMs, sttMs: l.ms });
+  }
+
+  /** They paused for breath and went on: what was understood up to the pause is kept, not done again. */
+  keepPause({ p, res }) {
+    const ms = p.pcm.length / 32;
+    if (!res?.text || res.unsure || ms < cfg.behavior.liveAfterMs) return;
+    const taken = this.io.cut?.(p.userId, p.part, ms);
+    if (!taken) return;
+    this.live.delete(p.userId);
+    this.addPart(p.userId, { text: res.text, ts: p.startedAt, endTs: p.endedAt, lang: res.language, voicedMs: taken.voicedMs, sttMs: res.ms });
+  }
+
+  /** Writes down a piece of what someone is still saying. He hears it, but waits for the rest to answer. */
+  addPart(userId, { text, ts, endTs, lang, voicedMs, sttMs }) {
+    if (!text) return false;
+    const name = this.nameOf(userId);
+    if (lang) this.langOf.set(userId, lang);
+    this.memory.seePerson({ id: userId, name });
+    const said = this.saying.get(userId) || { texts: [], line: null };
+    const line = this.addLine({ kind: 'voice', text, userId, name, ts, endTs, lang, meta: { voicedMs, sttMs, part: said.texts.length + 1, more: true } });
+    if (!line) return false;
+    said.texts.push(text);
+    said.line = line;
+    this.saying.set(userId, said);
+    this.lastHumanAt = Date.now();
+    log.info(`${name} (still talking): ${text}`);
+    return true;
+  }
+
+  /** Someone spoke at `ts` while others were mid-speech: what those had said by then goes first. */
+  splitOthers(userId, ts) {
+    for (const l of [...(this.live?.values() || [])]) {
+      if (l.userId === userId || l.startedAt >= ts) continue;
+      const end = l.words.at(-1).e;
+      let i = -1;
+      while (i + 1 < l.words.length - 1 && l.wallAt(l.words[i + 1].e) <= ts + 150 && (i + 1 < l.agreed || l.words[i + 1].e <= end - 800)) i++;
+      if (i >= 1) this.cutAt(l, i);
+    }
+  }
+
+  /** Everything someone said in one go: the pieces already written down and this last one. */
+  wholeOf(userId, text) {
+    return [...(this.saying?.get(userId)?.texts || []), text].filter(Boolean).join(' ');
+  }
+
+  /** After the last piece nothing more came (a breath, a click): now the whole of it can be answered. */
+  closeSaying(userId) {
+    const said = this.saying?.get(userId);
+    if (!said) return false;
+    this.saying.delete(userId);
+    if (!this.active) return false;
+    said.line.text = said.texts.join(' ');
+    if (!this.fireTrigger(said.line)) this.decide(said.line).catch((e) => log.error('utterance failed:', e));
+    return true;
+  }
+
+  /** A line he can hardly make out counts only where a word or two is expected from this person. */
+  worthAnswering(line) {
+    return this.nameUse(line.text) === 'called' || this.focusedOn(line.userId) || (line.userId === this.lastAddressee && /\?\s*$/.test(this.lastSpokenLine?.text || '') && Date.now() - this.lastBotSpokeAt < cfg.behavior.followUpMs);
+  }
+
   /** A transcribed utterance becomes a line of the call, and the bot considers answering. */
   async accept(u, res) {
     const name = this.nameOf(u.userId);
-    this.langOf.set(u.userId, res.language);
+    this.live?.delete(u.userId);
+    this.splitOthers(u.userId, u.startedAt);
+    const said = this.saying?.get(u.userId);
+    this.saying?.delete(u.userId);
+    if (!res.unsure) this.langOf.set(u.userId, res.language);
     this.memory.seePerson({ id: u.userId, name });
-    const line = this.addLine({ kind: 'voice', text: res.text, userId: u.userId, name, ts: u.startedAt, endTs: u.endedAt, lang: res.language, meta: { voicedMs: u.voicedMs, overBot: u.overBot || undefined, sttMs: res.ms, sure: res.avg_logprob == null ? undefined : Math.round(res.avg_logprob * 100) / 100, both: res.both || undefined } });
+    const line = this.addLine({ kind: 'voice', text: res.text, userId: u.userId, name, ts: u.startedAt, endTs: u.endedAt, lang: res.language, meta: { voicedMs: u.voicedMs, overBot: u.overBot || undefined, sttMs: res.ms, sure: res.avg_logprob == null ? undefined : Math.round(res.avg_logprob * 100) / 100, both: res.both || undefined, waited: res.waited > 200 ? res.waited : undefined, unsure: res.unsure || undefined, part: said ? said.texts.length + 1 : undefined } });
     if (!line) return;
     this.lastHumanAt = Date.now();
-    log.info(`${name}: ${res.text}`);
+    log.info(`${name}${res.unsure ? ' (unclear)' : said ? ' (went on)' : ''}: ${res.text}`);
     this.maybeSegment();
+    // what he answers to is everything they said, not just the last piece ("Jack, ..." may be in the first)
+    if (said) line.text = [...said.texts, res.text].join(' ');
+    else if (res.unsure && !this.worthAnswering(line)) {
+      if (this.held?.userId === u.userId) this.answerHeld();
+      return;
+    }
     if (this.fireTrigger(line)) return;
     await this.decide(line);
   }
@@ -348,21 +495,23 @@ export class Session {
     this.probes.set(p.userId, rec);
     const { speech, settings } = this.app;
     try {
-      rec.res = await speech.stt(p.pcm, { lock: settings.get('languageLock'), prior: this.langOf.get(p.userId) || null, prompt: this.sttPrompt() });
+      rec.res = await speech.stt(p.pcm, { lock: settings.get('languageLock'), prior: this.langOf.get(p.userId) || null, prompt: this.sttPrompt(p.userId) });
     } catch (e) {
       log.warn('speech recognition failed:', e.message);
       rec.res = { text: '' };
     }
-    if (rec.cancelled || !this.active) return; // they kept talking: a longer version is coming
+    if (!this.active) return;
+    if (rec.cancelled) return this.keepPause(rec); // they kept talking: the rest is coming
     // if the bot paused because this person spoke over it, what they said decides: carry on, or yield
     this.speaker.active?.overlapHeard(p.userId, rec.res.text || '');
     if (!rec.res.text) {
       rec.done = true;
       this.io.commit?.(p.userId, p.id); // noise, not words: drop it
+      if (this.closeSaying(p.userId)) return; // but it came after something real
       if (this.held?.userId === p.userId) this.answerHeld(); // and it was this noise that made him hold back
       return;
     }
-    if (rec.ended || this.soundsFinished(rec.res.text)) this.finalize(rec);
+    if (rec.ended || this.soundsFinished(this.wholeOf(p.userId, rec.res.text))) this.finalize(rec);
     // otherwise it sounds unfinished ("eu acho que..."): wait for them to go on, or for the long silence
   }
 
@@ -442,9 +591,12 @@ export class Session {
     return true;
   }
 
-  sttPrompt() {
+  sttPrompt(userId = null) {
     const words = [cfg.name, ...(cfg.nicknames || []), ...this.people().map((p) => p.name.split(/\s+/)[0]), ...(this.app.triggers?.phrases(this.guildId).slice(0, 5) || []), ...this.memory.lexicon(12).map((l) => l.term)];
-    return truncate([...new Set(words)].join(', '), 220);
+    const names = truncate([...new Set(words)].join(', '), 220);
+    // The rest of a sentence needs its beginning: handed only names, Whisper skips to the next sentence.
+    const said = this.saying?.get(userId)?.texts.at(-1);
+    return said ? `${names}. ${said.slice(-200)}` : names;
   }
 
   // ------------------------------------------------------------------ deciding whether to speak
@@ -751,6 +903,11 @@ export class Session {
   }
 
   async buildBatch(reason) {
+    // someone is in the middle of a long sentence: he gets what they have said up to now
+    for (const l of [...(this.live?.values() || [])]) {
+      const i = Math.min(l.agreed, l.words.length - 1) - 1;
+      if (i >= 2) this.cutAt(l, i);
+    }
     const parts = this.pending.splice(0);
     const mem = await this.autoRecall();
     if (mem) parts.push(mem);

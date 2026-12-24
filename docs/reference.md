@@ -161,10 +161,23 @@ Defaults are in `src/config.js`. Put only what you want to change in `config.jso
   he put on lately; each new track goes in the transcript as "Nifty started playing ...".
 - **Hearing better:** recognition follows three readings at once (`speech.stt.beam`), raises a quiet
   microphone to a normal level, and caps how much text a clip can produce, so a runaway "tchau, tchau,
-  tchau…" ends at once and is cut down to two. A noise turned into "tchau" or "thank you" without
+  tchau…" ends at once. A noise turned into "tchau" or "thank you" without
   confidence is dropped. The language of a line is taken from the words that came out, and when the
   ear goes against what that person usually speaks, the line is decoded in their usual language too
   (`speech.stt.both`). Each heard line keeps how sure Whisper was (`sure` in its meta).
+  The second language is only tried when there is real doubt, and an unhappy reading of a short clip
+  is not retried: on a noise, the retries took seconds and only invented something else.
+- **Phantom lines:** Whisper answers some noises with words ("tchau, tchau, tchau..."). A loop nobody
+  could have said and the usual inventions are dropped (`looks_hallucinated` in `speech/engines.py`).
+  A very short sound Whisper hardly believes is kept but marked "(unclear)": it does not make him
+  speak, unless it is his name or he is waiting for an answer, and `run_script` leaves it out.
+- **Long speeches, as they are said:** after `behavior.liveAfterMs` (2.5 s) of talking, what someone
+  has said so far is transcribed every `liveEveryMs`. Words that come out the same twice are settled;
+  a settled sentence becomes a line right away ("Rafa (still talking): ...") and its audio is let go,
+  so nothing is transcribed twice. The same happens at a pause they talk on after. When somebody else
+  says something meanwhile, the sentence is split there, so lines read in the order things were said.
+  He answers when they finish, to the whole of it. Finished lines always go before these readings,
+  and an engine without `live()` still splits at pauses.
 - **His name, heard wrong:** `heardAs.sure` in the config lists how speech recognition miswrites his
   name with words nobody says otherwise ("Jake", "Jackie", "Beaver"): they count as his name.
   `heardAs.maybe` lists real words ("check"): they count only where a name is called, opening a line

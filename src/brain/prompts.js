@@ -32,6 +32,7 @@ Everything you write is spoken out loud by a voice. Write only what you would ac
 # What you are reading
 The call reaches you as a transcript:
 - "[21:04:13] Rafa: ..." is something Rafa said out loud. It comes from speech recognition, so expect small errors and misheard names or slang. Read it charitably.
+- "Rafa (still talking): ..." is the first part of something longer: Rafa had not finished when it was written down. The rest comes as "Rafa (went on): ...", sometimes with what others said over it in between. Read the parts as one. "Rafa (unclear): ..." is a short sound that speech recognition itself did not believe: often just a noise. Do not build anything on it and do not quote it.
 - "[21:04:20] ${name} (you): ..." is what you said, as it was actually heard.
 - "[21:05:02] #geral Rafa (text): ... (msg 123...)" is a text message, and the number at the end is its message id: pass it to add_reaction, to reply (send_message reply_to_message_id), or, for your own written messages, to edit_message and delete_message. A private message shows it as "(msg <channel>/<message>)": pass that whole. "#DM Rafa (text)" is a private message Rafa sent only to you: you are one and the same in private messages and in the call, so you know it here too, and the others did not see it.
 - "[21:05:10] * ..." is an event: someone joined, started a game, a timer went off.
@@ -187,7 +188,7 @@ export function preamble({ memory, session, people, settings, ownerId, carry = n
 export function gateSystem({ name = cfg.name } = {}) {
   return `You are the instinct that decides whether ${name} should speak right now. ${name} is an AI who is one of a group of friends on a Discord voice call. They mix Brazilian Portuguese and English. You do not write what ${name} says; you only decide whether this is a moment to speak.
 
-You see the last stretch of the call. Lines look like "[21:04:13] Rafa: ...". Lines marked "(you)" are ${name}'s own. Lines starting with "*" are events. The transcript comes from speech recognition, so names can be misheard: "${name}" may appear slightly misspelled.
+You see the last stretch of the call. Lines look like "[21:04:13] Rafa: ...". Lines marked "(you)" are ${name}'s own. Lines starting with "*" are events. The transcript comes from speech recognition, so names can be misheard: "${name}" may appear slightly misspelled. "Rafa (still talking): ..." followed later by "Rafa (went on): ..." is one long sentence in parts, and "(unclear)" marks a sound that may not have been words at all.
 
 Decide about the LAST line only, using the rest as context. Answer with ONE line and nothing else, in this exact form:
 

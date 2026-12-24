@@ -114,6 +114,21 @@ export class SpeechService {
     });
   }
 
+  /**
+   * What someone who is still talking has said so far: {words: [{w, s, e}], language}, times in ms.
+   * {busy: true} when a finished line is being transcribed (those go first) or it did not work out;
+   * {unsupported: true} when the engine cannot do it.
+   */
+  async sttLive(pcm, { langs = cfg.languages, lock = 'auto', prior = null, prompt = null } = {}) {
+    try {
+      const opts = encodeURIComponent(JSON.stringify({ langs, lock, prior, prompt, live: true }));
+      const r = await fetch(`${this.base}/stt?opts=${opts}`, { method: 'POST', body: pcm, headers: { 'Content-Type': 'application/octet-stream' }, signal: AbortSignal.timeout(6000) });
+      return r.ok ? await r.json() : { busy: true };
+    } catch {
+      return { busy: true };
+    }
+  }
+
   /** @returns {pcm: Buffer (48 kHz stereo s16le), info: {duration_ms, spans, base}} */
   async tts(text, { voice, speed = 1, lexicon = null, hint = null, signal } = {}) {
     const r = await fetch(`${this.base}/tts`, {

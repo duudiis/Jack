@@ -5,6 +5,7 @@ Standard library only for the server; the engines live in engines.py. Started by
   GET  /health            which engines are ready
   GET  /voices            voices the TTS engine offers
   POST /stt?opts=<json>   body: raw PCM, 16 kHz mono s16le  -> {text, language, ...}
+                          opts.live: someone still talking   -> {words: [{w, s, e}]} or {busy: true}
   POST /tts               body: {text, voice, speed, lexicon, hint} -> raw PCM, 48 kHz stereo s16le
   POST /embed             body: {texts, kind: "query"|"passage"} -> {dim, vectors}
   POST /shutdown
@@ -117,7 +118,9 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 opts = json.loads((parse_qs(url.query).get("opts") or ["{}"])[0])
                 audio = np.frombuffer(self.body(), dtype="<i2").astype(np.float32) / 32768.0
-                res = stt.transcribe(audio, tuple(opts.get("langs") or ("pt", "en")), opts.get("lock") or "auto",
+                if opts.get("live") and not hasattr(stt, "live"):
+                    return self.send_json({"unsupported": True})
+                res = (stt.live if opts.get("live") else stt.transcribe)(audio, tuple(opts.get("langs") or ("pt", "en")), opts.get("lock") or "auto",
                                      opts.get("prior"), opts.get("prompt"))
                 return self.send_json(res)
             if url.path == "/tts":

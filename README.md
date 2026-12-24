@@ -35,7 +35,9 @@ thinking is done by Claude or by an OpenAI model, whichever you set.
 ## What's in it
 
 **Listening.** Whisper runs on the GPU and transcribes each person separately,
-so every line has a name on it. A hint built from the people in the call and
+so every line has a name on it. Long sentences reach him in pieces while they are
+still being said, split where somebody else cuts in, so he reads the call in the
+order it happened. Noises that come out as words are filtered or marked. A hint built from the people in the call and
 the group's own slang keeps names from being misheard, and the usual ways his
 own name gets mangled ("check", "Jackie") still count as calling him.
 

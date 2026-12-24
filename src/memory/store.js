@@ -19,6 +19,12 @@ const pj = (v, fallback) => {
   }
 };
 
+/** How a spoken line came in, for the label next to the name (explained in src/brain/prompts.js). */
+function howHeard(meta) {
+  const m = typeof meta === 'string' ? pj(meta, null) : meta;
+  return m?.more ? ' (still talking)' : m?.part ? ' (went on)' : m?.unsure ? ' (unclear)' : '';
+}
+
 function toVec(blob) {
   return new Float32Array(blob.buffer.slice(blob.byteOffset, blob.byteOffset + blob.byteLength));
 }
@@ -184,7 +190,7 @@ export class Memory {
     const dm = String(u.channel_name || '').toLowerCase() === 'dm';
     // a private message's id carries its channel too, since a private conversation has no name to find it by
     const ref = msg && u.msg_id ? ` (msg ${dm && u.channel_id ? `${u.channel_id}/` : ''}${u.msg_id})` : '';
-    if (u.kind === 'voice') return `${tag}[${t}] ${u.name || '?'}: ${u.text}`;
+    if (u.kind === 'voice') return `${tag}[${t}] ${u.name || '?'}${howHeard(u.meta)}: ${u.text}`;
     if (u.kind === 'bot') return `${tag}[${t}] ${u.name || 'bot'} (you${u.msg_id ? `, written in ${dm ? 'a private message' : `#${u.channel_name || 'text'}`}` : ''}): ${u.text}${ref}`;
     if (u.kind === 'text') return `${tag}[${t}] #${u.channel_name || 'text'} ${u.name || '?'} (text): ${u.text}${ref}`;
     if (u.kind === 'tool') return `${tag}[${t}] (tool) ${u.text}`;

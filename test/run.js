@@ -115,6 +115,56 @@ await test('a cough is ignored', () => {
   ep.tick(t + 2000);
   assert.deepEqual(events, []);
 });
+await test('a long speech is cut into pieces: only the rest is transcribed, with its own clock', () => {
+  const grown = [];
+  const seen = [];
+  const ep = new Endpointer((name, p) => (name === 'growing' ? grown.push(p) : name !== 'talking' && seen.push(name)));
+  let t = 1000;
+  for (; t < 5000; t += 20) (ep.frame('u1', Buffer.alloc(640), true, t), ep.tick(t));
+  assert.equal(grown.length, 2); // at 2.5 s and a second later
+  assert.equal(grown[0].wallAt(1000), 2000);
+  const got = ep.cut('u1', grown[1].part, 2000);
+  assert.deepEqual(got, { endedAt: 3000, voicedMs: 2000 });
+  assert.equal(ep.cut('u1', grown[1].part, 2000), null, 'the same audio is not taken twice');
+  assert.equal(ep.state('u1').startedAt, 3000);
+  assert.equal(ep.state('u1').bytes / 32, 2000);
+  const id = ep.state('u1').part;
+  ep.cut('u1', id, 1960); // almost everything: what is left is too short to be a line
+  ep.tick(t + cfg.behavior.silenceMs + 10);
+  assert.deepEqual(seen, ['dropped']);
+});
+await test('interruptions land where they were said, and he answers the whole of a long sentence', async () => {
+  const lines = [];
+  const decided = [];
+  const io = { cut: () => ({ endedAt: 1, voicedMs: 1000 }), commit: () => true };
+  const s = Object.assign(Object.create(Session.prototype), {
+    active: true, io, live: new Map(), saying: new Map(), recent: [], pending: [], langOf: new Map(), nameRe: nameRegex(), lastSpokenLine: null,
+    app: { memory: { seePerson() {}, personName: (u) => u, add: () => lines.push(1), formatLine: (r) => `${r.name}${r.meta?.more ? '+' : r.meta?.part ? '~' : ''}: ${r.text}` } },
+    maybeSegment() {}, fireTrigger: () => false, decide: async (l) => void decided.push(l.text),
+  });
+  const say = (text, from = 0) => text.split(' ').map((w, i) => ({ w: ` ${w}`, s: from + i * 400, e: from + i * 400 + 350 }));
+  const reading = (part, text) => s.heardSoFar({ userId: 'Rafa', part, startedAt: 1000, wallAt: (ms) => 1000 + ms }, { words: say(text), language: 'pt' });
+  // a settled sentence becomes a line; a sentence end seen only once does not
+  reading(1, 'Jack, eu acho que sim. mas');
+  assert.equal(s.pending.length, 0);
+  reading(1, 'Jack, eu acho que sim. mas o outro');
+  assert.deepEqual(s.pending, ['Rafa+: Jack, eu acho que sim.']);
+  // Bia cuts in at 4.0 s, and her line is transcribed while Rafa is still going
+  s.live.set('Rafa', { userId: 'Rafa', part: 2, words: say('mas o outro cara lá disse que não'), agreed: 6, startedAt: 3400, wallAt: (ms) => 3400 + ms, language: 'pt' });
+  await s.accept({ userId: 'Bia', startedAt: 4600, endedAt: 5000 }, { text: 'mentira', language: 'pt' });
+  await s.accept({ userId: 'Rafa', startedAt: 5000, endedAt: 7000 }, { text: 'lá disse que não', language: 'pt' });
+  assert.deepEqual(s.pending, ['Rafa+: Jack, eu acho que sim.', 'Rafa+: mas o outro', 'Bia: mentira', 'Rafa~: lá disse que não']);
+  assert.equal(decided.at(-1), 'Jack, eu acho que sim. mas o outro lá disse que não');
+  // a line that started earlier but came in later is still read first
+  await s.accept({ userId: 'Leo', startedAt: 4700, endedAt: 9000 }, { text: 'eita', language: 'pt' });
+  assert.equal(s.pending[3], 'Leo: eita');
+  // a sound that was hardly words is written down but not answered, unless it is his name
+  const before = decided.length;
+  await s.accept({ userId: 'Leo', startedAt: 9500, endedAt: 9700 }, { text: 'Alevando', language: 'pt', unsure: true });
+  assert.equal(decided.length, before);
+  await s.accept({ userId: 'Leo', startedAt: 9900, endedAt: 9990 }, { text: `${cfg.name}?`, language: 'pt', unsure: true });
+  assert.equal(decided.length, before + 1);
+});
 await test('half sentences and a bare name wait for more; complete sentences do not', () => {
   const finished = (text) => Session.prototype.soundsFinished.call({ nameRe: nameRegex() }, text);
   assert.ok(finished(`${cfg.name}, que horas são?`));

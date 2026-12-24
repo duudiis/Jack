@@ -51,6 +51,10 @@ export function downsample(pcm) {
  *   'resumed' {id, userId}                                              they kept talking: forget that one
  *   'end'     {id, userId}                                              long silence: definitely done
  *   'talking' {userId, voicedMs}                                        while they are mid-utterance
+ *   'growing' {userId, part, pcm, startedAt, wallAt}                    every second once they have talked for a while
+ *   'dropped' {userId}                                                  after a cut, nothing more was said
+ * cut() takes what was already understood off the front, so a long speech arrives in pieces and is
+ * never transcribed twice.
  */
 export class Endpointer {
   constructor(emit, { isBotSpeaking = () => false } = {}) {
@@ -58,13 +62,36 @@ export class Endpointer {
     this.isBotSpeaking = isBotSpeaking;
     this.users = new Map();
     this.seq = 0;
+    this.parts = 0; // every stretch of audio that is transcribed on its own has a number
     this.lastVoicedAt = 0;
   }
 
   state(userId) {
     let s = this.users.get(userId);
-    if (!s) this.users.set(userId, (s = { userId, chunks: [], bytes: 0, startedAt: 0, lastPacketAt: 0, lastVoicedAt: 0, voicedMs: 0, overBot: false, probe: null }));
+    if (!s) this.users.set(userId, (s = { userId, chunks: [], bytes: 0, startedAt: 0, lastPacketAt: 0, lastVoicedAt: 0, voicedMs: 0, overBot: false, probe: null, marks: [], part: ++this.parts, cuts: 0, saidMs: 0, liveAt: 0 }));
     return s;
+  }
+
+  /** `marks` runs alongside `chunks`: when each piece of audio was heard, and whether it had sound. */
+  push(s, chunk, at, voiced) {
+    s.chunks.push(chunk);
+    s.marks.push({ at, voiced });
+    s.bytes += chunk.length;
+  }
+
+  /** Turns a position in the audio (ms) into the time it was said: long pauses are shorter in the audio. */
+  clockOf(s) {
+    const { chunks, marks } = s;
+    const n = chunks.length;
+    return (ms) => {
+      let pos = 0;
+      for (let i = 0; i < n; i++) {
+        const len = chunks[i].length / 32;
+        if (pos + len > ms) return marks[i].at + (ms - pos);
+        pos += len;
+      }
+      return marks[n - 1].at + FRAME_MS;
+    };
   }
 
   /** One decoded 20 ms frame (16 kHz mono) and whether it carries sound. */
@@ -78,29 +105,27 @@ export class Endpointer {
       // keep natural pauses (capped), so words on either side of a gap do not run together
       const gap = now - s.lastPacketAt - FRAME_MS;
       if (gap > 60) {
-        const silence = Buffer.alloc(Math.min(gap, 300) * 32);
-        s.chunks.push(silence);
-        s.bytes += silence.length;
+        this.push(s, Buffer.alloc(Math.min(gap, 300) * 32), s.lastPacketAt + FRAME_MS, false);
       }
     }
     s.lastPacketAt = now;
-    s.chunks.push(mono);
-    s.bytes += mono.length;
+    this.push(s, mono, now, voiced);
     if (!voiced) return;
     s.voicedMs += FRAME_MS;
     s.lastVoicedAt = now;
     this.lastVoicedAt = now;
     if (this.isBotSpeaking()) s.overBot = true;
     if (s.probe) {
-      this.emit('resumed', { id: s.probe.id, userId });
-      s.probe = null;
+      const { id } = s.probe;
+      s.probe = null; // first: whoever hears this may cut what came before the pause
+      this.emit('resumed', { id, userId });
     }
-    this.emit('talking', { userId, voicedMs: s.voicedMs });
+    this.emit('talking', { userId, voicedMs: s.saidMs + s.voicedMs });
   }
 
   offer(s) {
     s.probe = { id: ++this.seq };
-    this.emit('pause', { id: s.probe.id, userId: s.userId, pcm: Buffer.concat(s.chunks, s.bytes), startedAt: s.startedAt, endedAt: s.lastVoicedAt, voicedMs: s.voicedMs, overBot: s.overBot });
+    this.emit('pause', { id: s.probe.id, userId: s.userId, part: s.part, pcm: Buffer.concat(s.chunks, s.bytes), startedAt: s.startedAt, endedAt: s.lastVoicedAt, voicedMs: s.voicedMs, overBot: s.overBot });
   }
 
   reset(s) {
@@ -110,6 +135,36 @@ export class Endpointer {
     s.voicedMs = 0;
     s.overBot = false;
     s.probe = null;
+    s.marks = [];
+    s.part = ++this.parts;
+    s.cuts = 0;
+    s.saidMs = 0;
+    s.liveAt = 0;
+  }
+
+  /**
+   * Takes the first `ms` of someone's audio away: it has become a line of its own, and they are still
+   * talking. Returns {endedAt, voicedMs} of what was taken, or null when that audio is not there any
+   * more (they finished, or it was cut elsewhere).
+   */
+  cut(userId, part, ms) {
+    const s = this.users.get(userId);
+    if (!s?.startedAt || s.part !== part || s.probe) return null;
+    let i = 0;
+    for (let pos = 0; i < s.chunks.length && pos < ms; i++) pos += s.chunks[i].length / 32;
+    if (i <= 0 || i >= s.chunks.length) return null;
+    const endedAt = s.marks[i - 1].at + s.chunks[i - 1].length / 32;
+    const voicedMs = s.marks.slice(0, i).filter((m) => m.voiced).length * FRAME_MS;
+    s.chunks = s.chunks.slice(i);
+    s.marks = s.marks.slice(i);
+    s.bytes = s.chunks.reduce((n, c) => n + c.length, 0);
+    s.startedAt = (s.marks.find((m) => m.voiced) || s.marks[0]).at;
+    s.voicedMs -= voicedMs;
+    s.saidMs += voicedMs;
+    s.part = ++this.parts;
+    s.cuts++;
+    s.liveAt = 0;
+    return { endedAt, voicedMs };
   }
 
   tick(now = Date.now()) {
@@ -119,11 +174,15 @@ export class Endpointer {
       const quiet = now - s.lastVoicedAt;
       const real = s.voicedMs >= b.minVoicedMs;
       if (!s.probe && real && quiet >= b.pauseMs) this.offer(s);
+      if (!s.probe && s.bytes / 32 >= b.liveAfterMs && now - s.liveAt >= b.liveEveryMs) {
+        s.liveAt = now;
+        this.emit('growing', { userId: s.userId, part: s.part, pcm: Buffer.concat(s.chunks, s.bytes), startedAt: s.startedAt, wallAt: this.clockOf(s) });
+      }
       if (quiet >= b.silenceMs || now - s.startedAt >= b.maxUtteranceMs) {
         if (real) {
           if (!s.probe) this.offer(s);
           this.emit('end', { id: s.probe.id, userId: s.userId });
-        }
+        } else if (s.cuts) this.emit('dropped', { userId: s.userId });
         this.reset(s); // a cough or a click: dropped
       }
     }
@@ -143,7 +202,7 @@ export class Endpointer {
     if (s.startedAt && s.voicedMs >= cfg.behavior.minVoicedMs) {
       if (!s.probe) this.offer(s);
       this.emit('end', { id: s.probe.id, userId });
-    }
+    } else if (s.startedAt && s.cuts) this.emit('dropped', { userId });
     this.users.delete(userId);
   }
 
@@ -234,6 +293,10 @@ export class VoiceIO extends EventEmitter {
 
   commit(userId, id) {
     return this.endpointer.commit(userId, id);
+  }
+
+  cut(userId, part, ms) {
+    return this.endpointer.cut(userId, part, ms);
   }
 
   /** People who are mid-utterance right now. */
