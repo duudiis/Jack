@@ -131,7 +131,7 @@ export class Quiz {
     const out = [];
     for (const id of from) {
       const rows = this.db.all(
-        "SELECT id, text, ts, session_id, present FROM utterances WHERE kind = 'voice' AND redacted = 0 AND user_id = ? AND guild_id IS ? AND session_id IS NOT ? AND coalesce(meta, '') NOT LIKE '%"part"%' AND LENGTH(text) BETWEEN 30 AND 170 ORDER BY RANDOM() LIMIT 160",
+        "SELECT id, text, ts, session_id, present FROM utterances WHERE kind = 'voice' AND redacted = 0 AND user_id = ? AND guild_id IS ? AND session_id IS NOT ? AND coalesce(meta, '') NOT LIKE '%\"part\"%' AND LENGTH(text) BETWEEN 30 AND 170 ORDER BY RANDOM() LIMIT 160",
         id, guildId, sessionId,
       );
       const there = (r) => {
